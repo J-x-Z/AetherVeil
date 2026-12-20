@@ -1,12 +1,16 @@
-# Aether Veil · Plyra Mobile 接口
+# Aether Veil for Plyra Mobile
 
-[下载 ARM64 扩展包](https://github.com/J-x-Z/AetherVeil/releases/download/v0.6.0/Aether-Veil-0.6.0-Plyra-arm64.zip)。扩展提供实时量子场取样、定时信号和材质参数。画面由调用方的着色器绘制。
+[Download the ARM64 extension](https://github.com/J-x-Z/AetherVeil/releases/download/v0.6.0/Aether-Veil-0.6.0-Plyra-arm64.zip) to sample the quantum fields behind all 22 Aether Veil wallpapers. The extension provides field values and timing signals through Godot and C. Your shader draws the scene.
 
-## Godot 4.7 及以上
+## Quick start with Godot 4.7+
 
-将发布包里的 `aether_veil` 目录放到 Godot 工程根目录。扩展注册独立的 `AetherVeilField` 类，可与现有 `PlyraVeilField` 共存。
+Copy the `aether_veil` folder from the release ZIP into the root of your Godot project. The extension registers `AetherVeilField` and can run alongside `PlyraVeilField`.
+
+Attach this script to a node to sample the first band and a complete frame of Taiji.
 
 ```gdscript
+extends Node
+
 const Veil = preload("res://aether_veil/veil.gd")
 
 func _ready() -> void:
@@ -14,29 +18,85 @@ func _ready() -> void:
         var t := Time.get_ticks_msec() * 0.001
         var band := Veil.sample_band("taiji", t, 0)
         var frame := Veil.sample_frame("taiji", t)
-        print(band, frame.size())  # 20
+        print(band)
+        print(frame.size())  # 20
 ```
 
-| 调用 | 返回值 |
+## GDScript API
+
+Use `seconds` for elapsed animation time and `seconds_in_hour` for the number of seconds since the start of the current local hour, from 0 up to but excluding 3600. Keeping the clocks separate lets the animation run continuously across hour boundaries.
+
+| Member | Behavior |
 | --- | --- |
-| `Veil.KEYS` | 按稳定场景索引排列的 22 个名称，包含 `taiji`、`prism` 和 `sigil` |
-| `sample_band(key, seconds, band)` | 一个有符号 Vector4。无效输入返回零向量。 |
-| `sample_frame(key, seconds)` | 3D 与星枢返回 20 组 Vector4，其他 2D 返回 4 组。无效输入返回空数组。 |
-| `time_effect(seconds_in_hour)` | 本地小时内的秒数。整点返回正进度，半点返回负进度，静息时返回零。 |
-| `apply_to(material, key, seconds, seconds_in_hour)` | 设置 `int veil_scene`、`vec4 veil_field[20]`、`float veil_event`。2D 的事件值始终为零。 |
+| `Veil.KEYS` | Lists all 22 scene keys in stable index order, including `taiji`, `prism`, and `sigil`. |
+| `Veil.sample_band(key, seconds, band)` | Returns one signed `Vector4`. Band indices start at zero. Invalid input returns `Vector4.ZERO`. |
+| `Veil.sample_frame(key, seconds)` | Returns a `PackedVector4Array` with 20 entries for 3D scenes and Proteus (`sigil`), or 4 for classic 2D scenes. Invalid input returns an empty array. |
+| `Veil.time_effect(seconds_in_hour)` | Returns positive progress during the hourly effect, negative progress during the half-hour effect, and zero when idle. |
+| `Veil.apply_to(material, key, seconds, seconds_in_hour)` | Sets `int veil_scene`, `vec4 veil_field[20]`, and `float veil_event` on a `ShaderMaterial`. Returns `true` on success. All 2D scenes set `veil_event` to zero. |
 
-前 4 组为横向相干方向，接着 4 组为 Z 期望与对比度、8 组为 32 桶 QFT 概率、4 组为复数傅立叶系数。经典 2D 返回 14 比特路径图的观测量。相同线程、场景和时刻的连续取样复用一次电路计算。
+For 3D scenes and Proteus, the 20 vectors have the following layout.
 
-## Plyra 的外置资源包
+| Band indices | Contents |
+| --- | --- |
+| 0–3 | Transverse coherence directions |
+| 4–7 | Z expectation values and contrast |
+| 8–15 | Probabilities for 32 quantum Fourier transform (QFT) bins |
+| 16–19 | Eight complex Fourier coefficients |
 
-把已构建的 `veil.gd` 随程序打入资源包。将 `aether_veil.gdextension` 和对应平台的动态库放在 `plyra-mobile.pck` 同级的 `native/` 下。在调用取样接口前，调用 `Veil.load_for_plyra(pack_path)`，传入启动器已验证的资源包绝对路径。加载器校验描述文件和库的 SHA-256，保留原有扩展的名称和文件。
+The four bands for classic 2D scenes contain observables from a 14-qubit path graph. Consecutive samples for the same scene and time on the same thread reuse one circuit evaluation.
 
-## C 与本地构建
+## Load alongside a Plyra resource pack
 
-[av_field.h](av_field.h) 提供 `av_sample_frame`、`av_sample_band` 和 `av_time_effect`。完整帧由调用方提供 80 个 float，经典 2D 尾部补零。两个取样函数成功返回 0。
+On ARM64 macOS or Linux, include the built `veil.gd` in `plyra-mobile.pck`. Put the extension descriptor and the library for your platform in a `native` directory next to the pack.
 
-在 Apple Silicon Mac 上安装 Godot 4.7+、AetherLang 0.3.2、Xcode 命令行工具、LLD 与 Android NDK，可从源码根目录运行 `bash plyra/build.sh build/plyra`。仅构建 macOS 版可用 `VEIL_MAC_ONLY=1 bash plyra/build.sh build/plyra`。脚本生成头文件、编译、写入校验值并运行 Godot 无窗口测试。
+```text
+plyra-mobile.pck
+native/
+  aether_veil.gdextension
+  libaether_veil.dylib       # macOS
+  libaether_veil.so          # Linux
+```
 
-发布包包含 macOS、Linux 和 Android 的 ARM64 动态库。macOS 已验证 Godot 4.7.2 调用，Android 已验证原生接口。Linux 版面向加载了 libc 和 libm 的 Godot 进程，尚未在 Linux 真机中验证。Android 导出时需将对应的共享库随应用一起打包。
+Before sampling, call `Veil.load_for_plyra(pack_path)` with the absolute path to the pack verified by the launcher. Proceed only if the call returns `true`. The loader checks the SHA-256 digests of the descriptor and library against the values embedded in the built script. Existing Plyra extension files can stay in place.
 
-Aether Veil 使用 MIT 许可。AetherLang 保留 Apache-2.0 许可，Godot 的接口头文件保留其 MIT 许可声明。
+## C API
+
+Include [av_field.h](av_field.h). Use the zero-based scene index from `Veil.KEYS` and supply your own output buffers.
+
+| Function | Result |
+| --- | --- |
+| `av_sample_frame(seconds, scene, out)` | Writes 80 floats to `float out[80]`. For classic 2D scenes, the last 64 floats are zero. |
+| `av_sample_band(seconds, scene, band, out)` | Writes one band to `float out[4]`. |
+| `av_time_effect(seconds_in_local_hour)` | Returns the same signed progress value as `Veil.time_effect`. |
+
+Both sampling functions return `0` on success and leave the output buffer unchanged on failure.
+
+## Platform support
+
+The release includes ARM64 libraries for three platforms.
+
+| Platform | Verification and packaging |
+| --- | --- |
+| macOS | Tested with Godot 4.7.2 on Apple silicon. |
+| Android | Tested through the native API. Include `libaether_veil_android.so` in your Android export. |
+| Linux | Expects Godot to have loaded `libc` and `libm`. This build has not been tested on a Linux device. |
+
+## Build from source
+
+On an Apple silicon Mac, install Godot 4.7 or later, AetherLang 0.3.2, and the Xcode Command Line Tools. For the full build, also install LLD and the Android NDK and set `ANDROID_NDK_HOME`. Run the build from the repository root.
+
+```sh
+bash plyra/build.sh build/plyra
+```
+
+For macOS only, run the following command.
+
+```sh
+VEIL_MAC_ONLY=1 bash plyra/build.sh build/plyra
+```
+
+The build generates the Godot interface header, compiles the libraries, embeds the file digests in `veil.gd`, and runs the headless Godot tests.
+
+## License
+
+Aether Veil is available under the MIT License. AetherLang retains its Apache-2.0 license. The Godot interface header retains Godot's MIT license notice.
