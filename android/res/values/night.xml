@@ -1,0 +1,13 @@
+<resources>
+  <string name="description">Aether Veil · 13 款 3D 与 9 款 2D，使用 AetherLang 在本机实时绘制。</string>
+  <style name="Night" parent="android:style/Theme.Material.NoActionBar">
+    <item name="android:fontFamily">sans</item>
+    <item name="android:windowBackground">#0c101b</item>
+    <item name="android:colorAccent">#a8d3ff</item>
+    <item name="android:windowLightStatusBar">false</item>
+    <item name="android:windowLightNavigationBar">false</item>
+    <item name="android:navigationBarColor">#00000000</item>
+    <item name="android:statusBarColor">#00000000</item>
+    <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+  </style>
+</resources>

@@ -1,0 +1,54 @@
+#include <windows.h>
+1 24 "windows/Veil.manifest"
+1 ICON "shared/art/veil.ico"
+10 RCDATA "shared/art/veil_mark.png"
+11 RCDATA "glass/NOTICE"
+12 RCDATA "glass/LICENSE"
+13 RCDATA "LICENSE"
+14 RCDATA "AetherLang-LICENSE"
+15 RCDATA "glass/SOURCE.txt"
+1 VERSIONINFO
+ FILEVERSION 0,6,0,0
+ PRODUCTVERSION 0,6,0,0
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+BEGIN
+ BLOCK "StringFileInfo"
+ BEGIN
+  BLOCK "040904b0"
+  BEGIN
+   VALUE "FileDescription", "Aether Veil"
+   VALUE "ProductName", "Aether Veil"
+   VALUE "FileVersion", "0.6.0"
+   VALUE "ProductVersion", "0.6.0"
+   VALUE "OriginalFilename", "Aether Veil.exe"
+   VALUE "LegalCopyright", "Aether Veil - MIT"
+  END
+ END
+ BLOCK "VarFileInfo"
+ BEGIN
+  VALUE "Translation", 0x409, 1200
+ END
+END
+100 RCDATA "shared/art/roses.jpg"
+101 RCDATA "shared/art/pelagia.jpg"
+102 RCDATA "shared/art/eclipse.jpg"
+103 RCDATA "shared/art/hopf.jpg"
+104 RCDATA "shared/art/surge.jpg"
+105 RCDATA "shared/art/dunes.jpg"
+106 RCDATA "shared/art/moth.jpg"
+107 RCDATA "shared/art/crown.jpg"
+108 RCDATA "shared/art/bloom.jpg"
+109 RCDATA "shared/art/prism.jpg"
+110 RCDATA "shared/art/ray.jpg"
+111 RCDATA "shared/art/poles.jpg"
+112 RCDATA "shared/art/taiji.jpg"
+113 RCDATA "shared/art/sigil.jpg"
+114 RCDATA "shared/art/veil.jpg"
+115 RCDATA "shared/art/ink.jpg"
+116 RCDATA "shared/art/selene.jpg"
+117 RCDATA "shared/art/strata.jpg"
+118 RCDATA "shared/art/aurora.jpg"
+119 RCDATA "shared/art/porcelain.jpg"
+120 RCDATA "shared/art/aria.jpg"
+121 RCDATA "shared/art/shoal.jpg"

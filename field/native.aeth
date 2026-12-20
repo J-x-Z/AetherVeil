@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT
+use loom::{loom_field,loom_seal};
+use sampler::desktop_field;
+extern "C" { fn CGWindowLevelForKey(key:i32)->i32; }
+#[no_mangle] pub fn desktop_level(out:*i32)->i32 {
+    if out==0 as *i32 {return 1;}
+    let level:i64=(CGWindowLevelForKey(2) as i64)+1;
+    let icon:i64=CGWindowLevelForKey(18) as i64;
+    if !(level<icon && icon+1<(CGWindowLevelForKey(4) as i64)) {return 2;}
+    out[0]=level as i32;0
+}
+
+use chime::loom_chime;

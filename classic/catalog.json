@@ -1,0 +1,66 @@
+[
+  {
+    "id": "veil",
+    "name": "岚光",
+    "en": "Veil",
+    "tag": "琥珀与翡翠交叠的薄光",
+    "phase": 0.0,
+    "light": false
+  },
+  {
+    "id": "ink",
+    "name": "墨潮",
+    "en": "Ink",
+    "tag": "在暗处浮起的金石等高线",
+    "phase": 6.0,
+    "light": false
+  },
+  {
+    "id": "selene",
+    "name": "月汐",
+    "en": "Selene",
+    "tag": "一弯月食，碎在蓝色海面",
+    "phase": 12.25,
+    "light": false
+  },
+  {
+    "id": "strata",
+    "name": "千岫",
+    "en": "Strata",
+    "tag": "杏色微光穿过六重雾岭",
+    "phase": 32.5,
+    "light": false
+  },
+  {
+    "id": "aurora",
+    "name": "极绸",
+    "en": "Aurora",
+    "tag": "青绿与紫罗兰的极夜光幕",
+    "phase": 23.75,
+    "light": false
+  },
+  {
+    "id": "porcelain",
+    "name": "瓷息",
+    "en": "Porcelain",
+    "tag": "月白釉上的青瓷花瓣与金线",
+    "phase": 4.5,
+    "light": true
+  },
+  {
+    "id": "aria",
+    "name": "弦金",
+    "en": "Aria",
+    "tag": "乌漆上，三束金弦缓缓交错",
+    "phase": 14.625,
+    "light": false
+  },
+  {
+    "id": "shoal",
+    "name": "浅屿",
+    "en": "Shoal",
+    "tag": "俯瞰绿松石浅海，白浪褪入细沙",
+    "phase": 7.75,
+    "light": true
+  }
+]

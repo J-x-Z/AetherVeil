@@ -1,0 +1,9 @@
+// Adapted from the project module of J-x-Z / AetherGlass.
+pub const SHOW:u32=0;
+pub const MINIMIZED:u32=1;
+pub const HIDDEN:u32=2;
+pub const STARTUP:u32=SHOW;
+pub const BRAND:*u8="Aether Veil";
+pub const HOME:u32=0;
+pub const VIEW_COUNT:u32=2;
+pub fn enabled(view:u32)->bool {view<VIEW_COUNT}

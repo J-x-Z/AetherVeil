@@ -1,0 +1,33 @@
+// AetherGlass native shell with the Aether Veil opening and six-wire field.
+use field::{Field,field,clamp};
+use sky::sky;
+use clockwork::{opening_phase,GATHER};
+use pixels::raster;
+use project::enabled;
+use opening::*;
+use result::Result;
+
+#[no_mangle] pub fn ag_wave(time:f64,phase:f64,out:*f32)->i32 {
+    if out==0 as *f32 || !(time>=0.0&&time<1000000.0) {return 1;}
+    let f:Field=match field(6,time,0.22,0.0,clamp(phase,0.0,1.0)){
+        Result::Ok(v)=>v, Result::Err(rc)=>{return rc;}
+    };
+    sky(out,&f as *Field,time);
+    0
+}
+#[no_mangle] pub fn ag_emblem(buf:*u8,edge:u32,t:f64)->i32{
+    if !(t>=0.0&&t<30.0) {return 1;}
+    raster(buf,edge,t,opening_phase(t,GATHER,true),6)
+}
+// Stable scene IDs. In the gallery the additions lead their groups.
+#[no_mangle] pub fn ag_scene(view:u32,index:i32)->i32{
+    if !enabled(view) || index<0 {return -1;}
+    if view==0 && index<13 {return if index==0 {12} else {index-1};}
+    if view==1 && index<9 {return 13+index;}
+    -1
+}
+#[no_mangle] pub fn ag_step(scene:i32,delta:i32)->i32{
+    if scene<0 || scene>=22 || delta< -1 || delta>1 {return -1;}
+    if scene<13 {return ag_scene(0,((scene+1)%13+delta+13)%13);}
+    ag_scene(1,(scene-13+delta+9)%9)
+}

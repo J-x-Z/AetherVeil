@@ -1,0 +1,6 @@
+AetherGlass · J-x-Z · Apache-2.0
+https://github.com/J-x-Z/AetherGlass/tree/8c9bdb57ec4d58c09fbb08df75b53c73ce615ef6
+field.aeth, sky.aeth, opening.aeth, clockwork.aeth and mac/Splash.h come from AetherGlass.
+project.aeth and bridge.aeth adapt its shell to native wallpaper controls.
+launch.aeth and pixels.aeth were modified for the Aether Veil ribbon, star and palette.
+Aether Veil uses its own application icon.

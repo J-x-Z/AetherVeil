@@ -1,0 +1,62 @@
+#include <metal_stdlib>
+using namespace metal;
+#define vec2 float2
+#define vec3 float3
+#define vec4 float4
+#define atan(y,x) atan2(y,x)
+#define FIELD constant Field &
+/*BODY*/
+struct Particle {float4 pos [[position]]; float4 c; float size [[point_size]];};
+vertex Particle particle(uint id [[vertex_id]],constant Field& f [[buffer(0)]]) {
+    Projected o=project(id,f);
+    return Particle{o.pos,o.color,o.size};
+}
+fragment half4 scintilla(Particle p [[stage_in]],float2 uv [[point_coord]]) {return half4(light(uv,p.c));}
+struct Frame {float4 pos [[position]];float2 tex;};
+vertex Frame screen(uint i [[vertex_id]]){
+    float2 uv=float2(float((i<<1u)&2u),float(i&2u));
+    return Frame{float4(uv*float2(2.,-2.)+float2(-1.,1.),0.,1.),uv};
+}
+constexpr sampler linearEdge(coord::normalized,address::clamp_to_edge,filter::linear);
+float3 gather4(texture2d<half> t,float2 p,float r){
+    float2 d=float2(r/t.get_width(),r/t.get_height());
+    float2 e=float2(-d.x,d.y);
+    return float3((t.sample(linearEdge,p-d).xyz+t.sample(linearEdge,p+d).xyz
+             +t.sample(linearEdge,p-e).xyz+t.sample(linearEdge,p+e).xyz)*.25h);
+}
+fragment half4 reduceGlow(Frame v [[stage_in]],texture2d<half> t [[texture(0)]]){
+    return half4(half3(gather4(t,v.tex,0.77)),1.h);
+}
+fragment half4 develop(Frame v [[stage_in]],constant Field& f [[buffer(0)]],
+      texture2d<half> t [[texture(0)]],texture2d<half> g0 [[texture(1)]],
+      texture2d<half> g1 [[texture(2)]],texture2d<half> g2 [[texture(3)]],
+      texture2d<half> g3 [[texture(4)]],texture2d<half> g4 [[texture(5)]]) {
+    float2 uv=v.tex;
+    float3 direct=float3(t.sample(linearEdge,uv).xyz);
+    float3 glow=float3(g0.sample(linearEdge,uv).xyz)*.30+gather4(g1,uv,.63)*.26+gather4(g2,uv,.68)*.25
+               +gather4(g3,uv,.72)*.26+gather4(g4,uv,.77)*.32;
+    float3 vout=finishColor(float2(uv.x,1.-uv.y),direct,glow,f);
+    float3 srgb=select(vout/12.92, pow((vout+.055)/1.055, float3(2.4)), vout>.04045);
+    return half4(half3(srgb),1.h);
+}
+// Screen-space strokes expand to quads; the kernel is evaluated in pixels.
+struct Stroke {float4 line;float4 tint;};
+struct Pen{float4 pos [[position]];float4 line [[flat]];float4 ink [[flat]];};
+vertex Pen nib(uint v [[vertex_id]],uint j [[instance_id]],
+               constant Field& f [[buffer(0)]],device const Stroke* data [[buffer(1)]]){
+    Stroke s=data[j];float2 start=s.line.xy,end=s.line.zw;
+    float2 d=end-start;float mag=length(d);d=mag>.0001?d/mag:float2(1.,0.);
+    float rad=max(.49,s.tint.w*.58)*2.85;
+    float2 loc=((v&1u)!=0u?end+d*rad:start-d*rad)+((v&2u)!=0u?rad:-rad)*float2(-d.y,d.x);
+    float2 clip=loc/f.canvas.xy;
+    return Pen{float4(clip.x*2.-1.,1.-clip.y*2.,0.,1.),s.line,s.tint};
+}
+fragment half4 etch(Pen p [[stage_in]]){
+    float2 a=p.line.xy,ba=p.line.zw-a;
+    float2 diff=p.pos.xy-a;
+    float2 q=diff-ba*clamp(dot(diff,ba)/max(1e-8,dot(ba,ba)),0.,1.);
+    float w=p.ink.w;
+    float s=max(.49,w*.58);
+    float gain=exp2(-1.25*dot(q,q)/(s*s))*min(1.,w*.68/s);
+    return half4(half3(p.ink.rgb*gain),0.);
+}

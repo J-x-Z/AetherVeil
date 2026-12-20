@@ -1,0 +1,81 @@
+// A desktop host has exactly one independent splash surface. The web client
+// reports its actual preferences and readiness. No desktop page is shown
+// until the program decides where to present it.
+use field::{clamp,ease};
+use clockwork::{opening_phase,GATHER};
+use project::{BRAND,SHOW,MINIMIZED,HIDDEN,STARTUP};
+use pixels::raster;
+use alloc::alloc_zeroed;
+use string::{equals,len};
+extern "C" {fn free(p:*void);}
+
+pub struct Opening {
+    target:u32, n:u32, motion:bool, began:f64, ready:f64,
+    playing:bool, prepared:bool, replay:bool, painted:bool, complete:bool,
+    reveal:f64, opacity:f64, caption:f64
+}
+#[no_mangle] pub fn ag_brand()->*u8 {BRAND}
+#[no_mangle] pub fn ag_open(option:*u8,now:f64)->*Opening {
+    let s:*Opening=alloc_zeroed(1,size_of(Opening) as u64) as *Opening;
+    if s==0 as *Opening {return s;}
+    s.target=STARTUP;
+    if option!=0 as *u8 {
+        if equals(option,"--minimized") {s.target=MINIMIZED;}
+        if equals(option,"--hidden") {s.target=HIDDEN;}
+        if equals(option,"--show") {s.target=SHOW;}
+    }
+    s.n=6;s.motion=true;s.began=now;s.ready= -1.0;
+    s
+}
+#[no_mangle] pub fn ag_close(s:*Opening) {free(s as *void);}
+#[no_mangle] pub fn ag_reveal(s:*Opening)->f64 {s.reveal}
+#[no_mangle] pub fn ag_alpha(s:*Opening)->f64 {s.opacity}
+#[no_mangle] pub fn ag_caption(s:*Opening)->f64 {s.caption}
+
+// AG1:<stage><motion><wires>:<serial>. Only fixed-format status is accepted.
+// 1 = mount, 2 = ready, 3 = replay, 4 = failed. A ready event may arrive
+// alone if the native view coalesces two successive title notifications.
+#[no_mangle] pub fn ag_notice(s:*Opening,tag:*u8,now:f64)->i32 {
+    if s==0 as *Opening || tag==0 as *u8 || len(tag)<9 || tag[0]!=65 ||
+       tag[1]!=71 || tag[2]!=49 || tag[3]!=58 || tag[4]<49 || tag[4]>52 ||
+       tag[5]<48 || tag[5]>49 || tag[6]<49 || tag[6]>54 || tag[7]!=58 {return 0;}
+    let stage:u8=tag[4];
+    if stage==52 {s.playing=false;s.complete=true;return -1;}
+    if stage==51 {
+        if !s.complete || s.playing || tag[5]==48 {return 0;}
+        s.replay=true;s.complete=false;
+    } else if s.complete || s.replay || s.prepared {return 0;}
+    if !s.playing {
+        s.n=(tag[6] as u32)-48;s.motion=tag[5]==49;
+        s.playing=true;s.painted=false;s.prepared=false;
+        s.began=now;s.ready= -1.0;s.reveal=0.0;s.opacity=0.0;
+    }
+    if stage==50 || stage==51 {
+        s.ready=now-s.began;s.prepared=true;
+    }
+    1
+}
+
+// Host actions. 0 wait, 1 paint, 2 show, 3 minimize, 4 hide, 5 end replay.
+// Drawing never creates or activates a window.
+#[no_mangle] pub fn ag_tick(s:*Opening,buf:*u8,edge:u32,now:f64)->i32 {
+    if s==0 as *Opening {return -1;}
+    if s.complete {return 0;}
+    let t:f64=now-s.began;
+    if !s.prepared && t>30.0 {s.complete=true;s.playing=false;return -1;}
+    if !s.playing || t<0.0 {return 0;}
+    let v:f64=opening_phase(t,s.ready,s.motion);
+    s.reveal=if s.target==SHOW && !s.replay {ease((v-0.22)/0.78)} else {0.0};
+    if v>=1.0 {
+        s.playing=false;s.complete=true;s.opacity=0.0;
+        if s.replay {return 5;}
+        return 2+(s.target as i32);
+    }
+    if !s.motion && s.painted {return 0;}
+    let time:f64=if s.motion {t} else {GATHER};
+    s.opacity=if s.motion {ease(time/0.16)*(1.0-ease((v-0.31)/0.69))} else {1.0};
+    s.caption=if s.motion {ease(time/0.36)*(1.0-ease(v/0.55))} else {1.0};
+    if raster(buf,edge,time,v,s.n)!=0 {s.complete=true;return -1;}
+    s.painted=true;
+    1
+}

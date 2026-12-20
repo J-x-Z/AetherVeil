@@ -1,0 +1,84 @@
+// Aether Veil adaptation of AetherGlass · Apache-2.0.
+// Two curved ribbons share a cusp. A reflected return closes the path
+// smoothly so the Fourier synthesis never draws a line across the V.
+use field::{Field,TAU,ease};
+extern "C" {fn sin(v:f64)->f64;fn cos(v:f64)->f64;}
+struct Spectra {re:[f64;31],im:[f64;31]}
+struct XY {x:f64,y:f64}
+
+fn bezier(a:f64,b:f64,c:f64,d:f64,t:f64)->f64 {
+    let h:f64=1.0-t;
+    h*h*h*a+3.0*h*h*t*b+3.0*h*t*t*c+t*t*t*d
+}
+fn mark(u:f64)->XY {
+    let v:f64=if u<0.5 {4.0*u} else {4.0*(1.0-u)};
+    let m:f64=if v<1.0 {v} else {2.0-v};
+    let t:f64=ease(m);
+    if v<1.0 {
+        return XY{x:bezier(-0.96,-0.40,-0.33,-0.046,t),
+                  y:bezier(-0.71,-0.44,0.17,0.84,t)};
+    }
+    XY{x:bezier(0.94,0.77,0.046,-0.046,t),
+       y:bezier(-0.85,-0.27,-0.042,0.84,t)}
+}
+fn spectrum()->Spectra {
+    let mut s:Spectra=Spectra{re:[0.0;31],im:[0.0;31]};
+    let mut i:u32=0;
+    while i<144 {
+        let u:f64=(i as f64)/144.0;
+        let p:XY=mark(u);
+        let mut k:i32= -15;
+        while k<=15 {
+            let phase:f64=TAU*(k as f64)*u;
+            s.re[k+15]+=(p.x*cos(phase)+p.y*sin(phase))/144.0;
+            s.im[k+15]+=(p.y*cos(phase)-p.x*sin(phase))/144.0;
+            k+=1;
+        }
+        i+=1;
+    }
+    s
+}
+pub fn threads(out:*f32,f:*Field,x:*f64,steps:u32,count:u32) {
+    let s:Spectra=spectrum();
+    let time:f64=x[10];
+    let release:f64=x[11];
+    let mut j:u32=0;
+    while j<count {
+        let ratio:f64=(j as f64)/(count as f64);
+        let phase:f64=TAU*ratio;
+        let w:f64=f.wave[j%12];
+        let mut i:u32=0;
+        while i<=steps {
+            let u:f64=(i as f64)/(steps as f64);
+            let start:f64=ease((time-0.11*(1.0-u)-0.12*ratio)/0.76);
+            let burst:f64=ease((release-0.12*ratio-0.14*(1.0-u))/0.74);
+            let curl:f64=1.0-start;
+            let t:f64=TAU*u;
+            let mut re:f64=0.0;
+            let mut im:f64=0.0;
+            let mut k:i32= -15;
+            while k<=15 {
+                let a:f64=(k as f64)*t;
+                re+=s.re[k+15]*cos(a)-s.im[k+15]*sin(a);
+                im+=s.re[k+15]*sin(a)+s.im[k+15]*cos(a);
+                k+=1;
+            }
+            let taper:f64=sin(2.0*t)*sin(2.0*t);
+            let strand:f64=phase+0.77*cos(t*4.0)+time*0.98+0.29*w;
+            let c:f64=(0.012+0.148*taper)*(0.96+0.11*w);
+            re+=c*cos(strand);
+            im+=c*sin(strand);
+            let spin:f64=t+phase*0.43+time*2.3+w;
+            re=start*re+curl*(0.96+0.34*w)*cos(spin);
+            im=start*im+curl*(0.72+0.22*w)*sin(spin);
+            let a:f64= -3.65*curl+burst*(1.24+0.79*w);
+            let radius:f64=1.0+curl*1.38+burst*burst*(7.1+1.98*w);
+            let off:u32=64+3*(j*(steps+1)+i);
+            out[off]=(radius*(re*cos(a)-im*sin(a))) as f32;
+            out[off+1]=(radius*(re*sin(a)+im*cos(a))) as f32;
+            out[off+2]=((1.0-burst)*(0.45+0.32*taper)*(0.76+0.22*sin(strand))) as f32;
+            i+=1;
+        }
+        j+=1;
+    }
+}
