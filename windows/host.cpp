@@ -138,7 +138,7 @@ struct Studio {
         bool supported=veilbar::windows11();
         AppendMenuW(pop,MF_STRING|(glass.enabled?MF_CHECKED:MF_UNCHECKED)|(supported?0:MF_GRAYED),GlassBar,
             !supported?L"液态玻璃任务栏（需要 Windows 11）":
-            (glass.enabled&&glass.rims.empty()?L"液态玻璃任务栏（等待兼容布局）":L"液态玻璃任务栏"));
+            (glass.enabled&&!glass.active()?(glass.unavailable()?L"液态玻璃任务栏（未能连接，可关闭后重试）":L"液态玻璃任务栏（等待兼容布局）"):L"液态玻璃任务栏"));
         auto state=login.status();
         bool enabled=state==LoginLink::Status::enabled;
         bool disabled=enabled&&LoginLink::disabledByWindows();
@@ -303,7 +303,7 @@ struct Studio {
             case WM_TIMER:
                 if(w==3){KillTimer(wnd,3);startWallpaper();return 0;}
                 if(w==4){KillTimer(wnd,4);if(model.applied&&!testing)login.save(model);return 0;}
-                if(w==5){glass.tick(model,wallpaper);return 0;}
+                if(w==5){glass.tick(model);return 0;}
                 if(w==6){KillTimer(wnd,6);tray(true);return 0;}
                 if(w==1)timer();
                 if(w==2&&!opening.tick()){
@@ -424,45 +424,23 @@ struct Studio {
         return bitmap.Save(path,&jpeg,&options)==Ok;
     }
     bool testTaskbar(){
-        // An offscreen window owned by this process, never the real shell.
-        int x=GetSystemMetrics(SM_XVIRTUALSCREEN)-1600;
-        HWND fake=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,L"STATIC",L"Veil geometry test",
-            WS_VISIBLE|WS_POPUP,x,0,1280,48,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
-        if(!fake)return false;
-        veilbar::Layout m;
-        m.bar=fake;m.pid=GetCurrentProcessId();GetWindowRect(fake,&m.rect);
-        m.shape=veilbar::arrange(1280,48,{{388,435},{435,711}},975,true);
-        bool ok=false;
-        {
-            veilbar::Rim rim;
-            float q[80]={};
-            if(m.shape.parts.size()==2&&rim.open(m)&&rim.matches()&&
-               loom_field(3.4,q)==0&&rim.draw(q,wallpaper,false,false,true)){
-                constexpr LONG_PTR mask=WS_EX_LAYERED|WS_EX_TRANSPARENT|WS_EX_NOACTIVATE;
-                ok=PtInRegion(rim.applied,420,24)&&!PtInRegion(rim.applied,830,24)&&
-                   PtInRegion(rim.applied,1170,24)&&!PtInRegion(rim.applied,600,0)&&
-                   (GetWindowLongPtrW(rim.layer,GWL_EXSTYLE)&mask)==mask&&
-                   SendMessageW(rim.layer,WM_NCHITTEST,0,0)==HTTRANSPARENT&&
-                   SendMessageW(rim.layer,WM_MOUSEACTIVATE,0,0)==MA_NOACTIVATE;
-            }
-        }
-        HRGN saved=CreateRectRgn(0,0,0,0);
-        ok=ok&&saved&&!GetPropW(fake,veilbar::Rim::marker)&&
-           (GetWindowRgn(fake,saved)==ERROR||PtInRegion(saved,830,24));
-        HRGN foreign=CreateRectRgn(10,0,1240,48);
-        if(foreign&&SetWindowRgn(fake,foreign,FALSE)){
-            veilbar::Rim check;check.layout=m;
-            ok=ok&&!check.clip()&&GetWindowRgn(fake,saved)==SIMPLEREGION&&
-               !PtInRegion(saved,5,16)&&PtInRegion(saved,830,24);
-        }else{if(foreign)DeleteObject(foreign);ok=false;}
-        if(saved)DeleteObject(saved);
-        DestroyWindow(fake);return ok;
+        // This test never opens an Explorer diagnostics session.
+        if(!veilbar::Companion{}.verify())return false;
+        auto g=veilbar::geometry(veilbar::arrange(1280,48,{{388,435},{435,711}},975,true));
+        if(!g.valid()||g.count!=2||g.parts[0].r>=g.parts[1].l)return false;
+        float q[80]{};
+        if(loom_field(3.4,q)!=0)return false;
+        std::vector<uint32_t> a(g.pixels()),b(g.pixels());
+        veilbar::paint(g,a.data(),q,true,false);
+        if(loom_field(7.1,q)!=0)return false;
+        veilbar::paint(g,b.data(),q,true,false);
+        return a!=b&&a.front()==0&&a.back()==0;
     }
     int testUI(FILE *log){
         if(!LoginLink::check()){fprintf(log,"FAIL startup link or profile\n");return 45;}
         fprintf(log,"PASS startup shortcut on/off, migration, ownership and wallpaper restore (private directory)\n");
-        if(!testTaskbar()){fprintf(log,"FAIL glass taskbar geometry, presentation or teardown\n");return 46;}
-        fprintf(log,"PASS glass taskbar shapes, hit test, restore and foreign region protection (isolated window)\n");
+        if(!testTaskbar()){fprintf(log,"FAIL glass component integrity, geometry or rendering\n");return 46;}
+        fprintf(log,"PASS matching XAML companion, glass geometry and animated tiles (offline)\n");
         void *launch=ag_open(nullptr,0.0);
         std::vector<uint32_t> rgba(384*384);
         if(!launch||!ag_notice(launch,"AG1:216:1",0.0))return 34;
@@ -527,7 +505,6 @@ static int run(bool diagnostic,bool startup,bool installed){
         for(int i=0;i<60&&(!GetShellWindow()||!FindWindowW(L"Shell_TrayWnd",nullptr));i++)Sleep(250);
         if(FindWindowW(studioClass,nullptr))return 0;
     }
-    veilbar::Rim::recover();
     Studio studio;
     if(!studio.make(false,startup,installed)){
         describe(nullptr,L"无法启动原生预览。请检查显卡是否支持 OpenGL 3.3。\n"+wide(studio.preview.problem.c_str()));return 2;
@@ -536,20 +513,21 @@ static int run(bool diagnostic,bool startup,bool installed){
     while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}
     return (int)msg.wParam;
 }
-int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR args,int){
+int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
     HRESULT init=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
-    (void)args;int count=0;LPWSTR *argv=CommandLineToArgvW(GetCommandLineW(),&count);
+    int count=0;LPWSTR *argv=CommandLineToArgvW(GetCommandLineW(),&count);
     auto requested=[&](const wchar_t *name){return argv&&count==2&&wcscmp(argv[1],name)==0;};
     bool enable=requested(L"--setup-startup"),disable=requested(L"--setup-no-startup");
     bool remove=requested(L"--remove-startup"),diagnostic=requested(L"--self-check");
-    bool startup=requested(L"--startup"),installed=requested(L"--installed");
+    bool startup=requested(L"--startup"),installed=requested(L"--installed"),retire=requested(L"--retire-glass");
     if(argv)LocalFree(argv);
     int result=1;
-    if(enable||disable||remove){
+    if(retire){
+        if(!FindWindowW(studioClass,nullptr)&&veilbar::retireMaterial())result=0;
+    }else if(enable||disable||remove){
         // Called by the per-user installer. No window, GPU or interactive
         // session is required to manage a shortcut owned by this account.
         LoginLink login;
-        if(remove&&!FindWindowW(studioClass,nullptr))veilbar::Rim::recover();
         if(login.setup()){
             auto state=login.status();
             if(!enable&&(state==LoginLink::Status::other||(remove&&state==LoginLink::Status::previous)))result=0;

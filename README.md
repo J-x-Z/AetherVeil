@@ -20,10 +20,10 @@ The gallery uses Simplified Chinese. The labels in parentheses match the control
 | Platform | Download | First launch |
 | --- | --- | --- |
 | macOS 13+ · Apple silicon | [macOS ZIP](https://github.com/J-x-Z/AetherVeil/releases/download/v0.6.0/Aether-Veil-0.6.0-macOS-arm64.zip) | Unzip the app, move it to Applications, and open it. Use the **V** in the menu bar to reopen the gallery. |
-| Windows x64 · OpenGL 3.3 | [Portable EXE](https://github.com/J-x-Z/AetherVeil/releases/download/v0.6.0/Aether-Veil-0.6.0-Windows-x64.exe) | Save the EXE where you plan to keep it. Open it, choose a scene, and click **Apply to desktop** (应用到桌面). |
+| Windows 10 or 11 · x64 · OpenGL 3.3 | [Windows installer](https://github.com/J-x-Z/AetherVeil/releases/download/v0.7.0/Aether-Veil-0.7.0-Windows-x64-Setup.exe) | Run Setup, choose your startup and taskbar options, then choose a scene and click **Apply to desktop** (应用到桌面). |
 | Android 10+ · ARM64 · OpenGL ES 3 | [Android APK](https://github.com/J-x-Z/AetherVeil/releases/download/v0.6.0/Aether-Veil-0.6.0-Android-arm64.apk) | Install the APK, choose a scene, and tap **Apply wallpaper** (应用壁纸). Confirm in the system wallpaper picker on first use. |
 
-The macOS app has an ad hoc signature and has not been notarized by Apple. The Windows EXE has no Authenticode signature. Either system may display a publisher warning. The Android APK uses a dedicated signing key. You can verify your download against [SHA256SUMS.txt](https://github.com/J-x-Z/AetherVeil/releases/download/v0.6.0/SHA256SUMS.txt).
+The macOS app has an ad hoc signature and has not been notarized by Apple. The Windows installer and binaries have no Authenticode signature. Either system may display a publisher warning. The Android APK uses a dedicated signing key. Verify downloads with the checksums for [Windows 0.7.0](https://github.com/J-x-Z/AetherVeil/releases/download/v0.7.0/SHA256SUMS.txt) or [macOS, Android and Plyra 0.6.0](https://github.com/J-x-Z/AetherVeil/releases/download/v0.6.0/SHA256SUMS.txt).
 
 ## Explore the gallery
 
@@ -44,15 +44,17 @@ You can preview either effect while the animation is playing. These controls aff
 
 ### Windows startup and taskbar
 
-The v0.6.0 download is portable. Open the gear menu or right-click the tray icon and select **Start at sign-in** (登录后自动启动). This option is off by default in the portable build.
+Setup installs Veil for your account under `%LOCALAPPDATA%\Programs\Aether Veil` and adds a Start menu shortcut and an entry in **Settings → Apps → Installed apps**. Exit Veil from the system tray before upgrading or uninstalling. When switching from the portable app, run Setup and keep **Start at sign-in** selected to migrate the old startup shortcut.
 
-- With a wallpaper applied, Veil restores the scene, camera view, brightness, and frame rate at your next sign-in.
-- **Restore original desktop** (恢复原桌面) stops wallpaper restoration. The glass taskbar has its own switch.
-- Turn off **Start at sign-in** before moving or deleting a portable EXE. If Windows has disabled the shortcut, open **Windows startup settings** (Windows 启动应用设置) from the menu to review it.
+Open the gear menu or right-click the tray icon to change these options.
 
-The Windows installer built from this branch installs for the current user under `%LOCALAPPDATA%\Programs\Aether Veil`. It offers startup and taskbar options during setup and adds a Start menu shortcut and an entry in **Settings → Apps → Installed apps**. The startup option migrates Veil's old portable shortcut. Exit Veil from its tray menu before upgrading or uninstalling.
+- **Start at sign-in** (登录后自动启动) restores the applied wallpaper, camera, brightness, frame rate and optional glass after you sign in. If Windows has disabled the shortcut, use **Windows startup settings** (Windows 启动应用设置) to enable it.
+- **Liquid glass taskbar** (液态玻璃任务栏) puts soft waves of color inside rounded acrylic panels behind the original Windows 11 buttons and tray. The taskbar keeps its normal hit targets, menus and auto-hide animation. AetherLang computes the waves locally. Turn the option off or quit Veil to restore the original background.
+- **Restore original desktop** (恢复原桌面) stops wallpaper restoration. The taskbar setting stays independent.
 
-On Windows 11, select **Liquid glass taskbar** (液态玻璃任务栏) to frame native controls in rounded sections. Veil leaves the buttons and tray in place. Nearby groups merge on crowded displays. AetherLang field samples drive three soft waves of color inside the glass, with a stationary highlight around the rim. Veil blurs its own wallpaper pixels when a live wallpaper is active. The effect depends on the Explorer layout and system transparency settings. It pauses for auto-hide, high contrast, or an unrecognized layout. Turn it off or quit Veil to restore the standard taskbar.
+**Taskbar compatibility.** Glass is optional and off by default on a fresh install. It uses [Microsoft XAML Diagnostics](https://learn.microsoft.com/en-us/windows/win32/api/xamlom/nf-xamlom-initializexamldiagnosticsex) to load the matching Veil component in Windows Explorer. Microsoft does not guarantee the internal taskbar layout across updates. A system change can disable the effect or disrupt Explorer. The component can remain mapped until sign-out after the original appearance returns.
+
+Glass supports recognized bottom taskbars on up to four displays. Each display uses its own button and notification area layout. Enable **Transparency effects** in Windows. Veil restores the system background in high contrast or when it cannot identify a supported layout. Windows 10 supports the wallpaper and sign-in features.
 
 ### Android home and lock screens
 
@@ -68,7 +70,7 @@ The 13 3D scenes and Proteus use an eight-qubit state, a 256-point quantum Fouri
 
 ## Build from source
 
-Install AetherLang 0.3.2 and Python 3. Make sure `aethc` is on your `PATH` and run the commands from the repository root.
+Install AetherLang and Python 3. The Windows 0.7.0 build uses AetherLang 0.3.3. The other builds use 0.3.2. Make sure `aethc` is on your `PATH` and run the commands from the repository root.
 
 ### macOS
 
@@ -84,16 +86,16 @@ The gallery test briefly opens a window with separate preferences. The timing te
 
 ### Windows
 
-Run these commands in the x64 Native Tools Command Prompt for Visual Studio with the Windows SDK installed.
+Run these commands in the x64 Native Tools Command Prompt for Visual Studio with C++20 support and the Windows SDK, including C++/WinRT headers. The release build uses SDK 10.0.26100.0.
 
 ```bat
 windows\build.cmd
 "build\Aether Veil.exe" --self-check
 ```
 
-The self-check needs an interactive desktop session. It tests shortcut migration in a temporary folder and region clipping on an isolated window, then writes `veil-check.log` to the current directory.
+The self-check needs an interactive desktop session. It tests shortcut migration in a temporary folder, checks the matching XAML component and renders glass tiles in memory without changing Explorer. It writes `veil-check.log` to the current directory.
 
-To build the per-user installer, put NSIS 3.13 on your `PATH` and run `windows\build.cmd --setup`. The installer and x64 application are written to `build`.
+To build the per-user installer, put NSIS 3.13 on your `PATH` and run `windows\build.cmd --setup`. Setup, the x64 application and its matching `AetherVeil.Glass.*.dll` are written to `build`. Keep the application and companion together.
 
 ### Android
 

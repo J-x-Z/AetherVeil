@@ -11,6 +11,8 @@ Unicode true
 !ifndef BUILD
   !define BUILD "..\build"
 !endif
+!define /file GLASS_ID "${BUILD}\glass.id"
+!define MATERIAL "AetherVeil.Glass.${GLASS_ID}.dll"
 !define PRODUCT "Aether Veil"
 !define VER "0.7.0"
 !define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\AetherVeil"
@@ -57,8 +59,10 @@ LangString CoreInfo ${LANG_ENGLISH} "Install the gallery and 22 live wallpapers 
 LangString CoreInfo ${LANG_SIMPCHINESE} "将画廊和 22 款动态壁纸安装到 $INSTDIR，并添加开始菜单快捷方式。"
 LangString LoginInfo ${LANG_ENGLISH} "Restore the applied wallpaper after signing in. Replaces an old Aether Veil startup shortcut if present."
 LangString LoginInfo ${LANG_SIMPCHINESE} "登录后恢复已应用的动态壁纸。若便携版留下了 Aether Veil 自启快捷方式，将迁移到安装版。"
-LangString GlassInfo ${LANG_ENGLISH} "Show subtle color waves inside frosted glass around your existing taskbar controls. Quit Veil to restore the taskbar."
-LangString GlassInfo ${LANG_SIMPCHINESE} "保留按钮和托盘原位，在磨砂玻璃内部显示柔和彩色波浪。退出应用即还原。"
+LangString GlassInfo ${LANG_ENGLISH} "Use XAML Diagnostics to load Veil's background component in Explorer. Windows updates may affect compatibility. Quit Veil to restore the original taskbar."
+LangString GlassInfo ${LANG_SIMPCHINESE} "通过 XAML 诊断接口在资源管理器中加载背景组件。系统更新可能影响兼容性，退出应用可还原任务栏。"
+LangString GlassBusy ${LANG_ENGLISH} "The previous taskbar component is in use. Sign out and sign back in before retrying."
+LangString GlassBusy ${LANG_SIMPCHINESE} "原任务栏组件仍被占用，请注销后重新登录再试。"
 LangString Running ${LANG_ENGLISH} "Quit Aether Veil from its tray menu, then click Retry."
 LangString Running ${LANG_SIMPCHINESE} "请先右键托盘里的 Aether Veil，选择「退出并恢复桌面」，再点「重试」。"
 LangString Platform ${LANG_ENGLISH} "Aether Veil requires 64-bit Windows 10 or later."
@@ -81,10 +85,27 @@ LangString UnlinkError ${LANG_SIMPCHINESE} "未能移除 Aether Veil 自启快�
     ${EndIf}
 !macroend
 
+!macro RetireMaterial
+  ReadRegStr $1 HKCU "${ARP}" "GlassBuild"
+  ${If} $1 != ""
+  ${AndIf} ${FileExists} "${APP}"
+    StrCpy $0 1
+    ClearErrors
+    ExecWait '"${APP}" --retire-glass' $0
+    ${If} ${Errors}
+    ${OrIf} $0 != 0
+      MessageBox MB_ICONEXCLAMATION|MB_OK "$(GlassBusy)" /SD IDOK
+      Abort
+    ${EndIf}
+  ${EndIf}
+!macroend
+
 Section "!Aether Veil ${VER}" Core
   SectionIn RO
   SetOutPath "$INSTDIR"
+  !insertmacro RetireMaterial
   File "${BUILD}\Aether Veil.exe"
+  File "${BUILD}\${MATERIAL}"
   File /oname=LICENSE.txt "..\LICENSE"
   File /oname=AetherLang-LICENSE.txt "..\AetherLang-LICENSE"
   File /oname=AetherGlass-LICENSE.txt "..\glass\LICENSE"
@@ -94,6 +115,7 @@ Section "!Aether Veil ${VER}" Core
   CreateShortcut "$SMPROGRAMS\Aether Veil.lnk" "${APP}" "" "${APP}" 0
   WriteRegStr HKCU "${ARP}" "DisplayName" "${PRODUCT}"
   WriteRegStr HKCU "${ARP}" "DisplayVersion" "${VER}"
+  WriteRegStr HKCU "${ARP}" "GlassBuild" "${GLASS_ID}"
   WriteRegStr HKCU "${ARP}" "Publisher" "J-x-Z"
   WriteRegStr HKCU "${ARP}" "URLInfoAbout" "https://github.com/J-x-Z/AetherVeil"
   WriteRegStr HKCU "${ARP}" "DisplayIcon" '"${APP}",0'
@@ -110,7 +132,7 @@ Section "$(Login)" LoginSection
   CreateDirectory "$SMSTARTUP"
 SectionEnd
 
-Section "$(Glass)" GlassSection
+Section /o "$(Glass)" GlassSection
 SectionEnd
 
 Section -Configure
@@ -155,8 +177,8 @@ Function .onInit
       !insertmacro UnselectSection ${LoginSection}
     ${EndIf}
     ReadRegDWORD $0 HKCU "Software\AetherVeil" "GlassTaskbar"
-    ${If} $0 != 1
-      !insertmacro UnselectSection ${GlassSection}
+    ${If} $0 == 1
+      !insertmacro SelectSection ${GlassSection}
     ${EndIf}
   ${EndIf}
   ${IfNot} ${AtLeastWin11}
@@ -170,6 +192,7 @@ FunctionEnd
 
 Section "Uninstall"
   IfFileExists "${APP}" 0 remove
+  !insertmacro RetireMaterial
   StrCpy $0 1
   ClearErrors
   ExecWait '"${APP}" --remove-startup' $0
@@ -181,6 +204,7 @@ Section "Uninstall"
   remove:
   Delete "$SMPROGRAMS\Aether Veil.lnk"
   Delete "${APP}"
+  Delete "$INSTDIR\${MATERIAL}"
   Delete "$INSTDIR\LICENSE.txt"
   Delete "$INSTDIR\AetherLang-LICENSE.txt"
   Delete "$INSTDIR\AetherGlass-LICENSE.txt"

@@ -2,148 +2,84 @@
 #pragma once
 #include "desktop.hpp"
 #include "taskbar_layout.hpp"
+#include <xamlom.h>
+#include <bcrypt.h>
+#include "glass_id.h"
 
 namespace veilbar {
-// One transparent, non-activating light pass per taskbar. Native buttons and
-// their hit testing stay in Explorer. Only window geometry crosses processes.
-inline HRGN outline(const Islands &s){
-    HRGN total=CreateRectRgn(0,0,0,0);
-    int d=s.h-s.margin*2;
-    for(auto part:s.parts){
-        HRGN capsule=CreateRoundRectRgn(part.l,s.margin,part.r+1,s.h-s.margin+1,d,d);
-        bool ok=total&&capsule&&CombineRgn(total,total,capsule,RGN_OR)!=ERROR;
-        if(capsule)DeleteObject(capsule);
-        if(!ok){if(total)DeleteObject(total);return nullptr;}
-    }
-    return total;
+inline std::wstring materialPath(){
+    wchar_t file[MAX_PATH]{};
+    DWORD n=GetModuleFileNameW(nullptr,file,MAX_PATH);
+    if(!n||n>=MAX_PATH)return {};
+    std::wstring path=file;
+    path.resize(path.find_last_of(L'\\')+1);
+    path+=L"AetherVeil.Glass." VEIL_GLASS_ID L".dll";
+    return path.size()<MAX_PATH?path:std::wstring{};
 }
-inline bool covered(const Layout &l){
-    DWORD cloaked=0;
-    if(SUCCEEDED(DwmGetWindowAttribute(l.bar,DWMWA_CLOAKED,&cloaked,sizeof(cloaked)))&&cloaked)return true;
-    HWND front=GetForegroundWindow();RECT r{};
-    if(!front||front==l.bar||front==GetShellWindow()||front==GetDesktopWindow())return false;
-    DWORD pid=0;GetWindowThreadProcessId(front,&pid);
-    if(pid==l.pid||!GetClientRect(front,&r))return false;
-    POINT p={0,0};if(!ClientToScreen(front,&p))return false;
-    return p.x<=l.rect.left&&p.x+r.right>=l.rect.right&&p.y<l.rect.top&&p.y+r.bottom>=l.rect.bottom;
-}
-inline Backdrop sample(const Overlay &wall,const RECT &r){
-    for(auto &plane:wall.planes){
-        if(abs(plane.screen.x-r.left)>2||abs(plane.screen.y+plane.h-r.bottom)>2||
-           abs(plane.w-(r.right-r.left))>2)continue;
-        for(auto &source:wall.sources){
-            const Pixels &p=source->pixels;
-            if(p.w!=plane.w||p.h!=plane.h||!p.bits)continue;
-            int height=std::min(p.h,2*int(r.bottom-r.top));
-            return {static_cast<const uint32_t*>(p.bits)+(height-1)*p.w,p.w,height,-p.w};
-        }
-    }
-    return {};
-}
-struct Rim {
-    static constexpr const wchar_t *marker=L"AetherVeil.Glass.Region.1";
-    Layout layout;
-    Material material;
-    Pixels surface;
-    HWND layer=nullptr;
-    HRGN applied=nullptr;
-    bool owned=false;
-    bool matches()const{
-        if(!owned||!applied||!IsWindow(layout.bar)||!GetPropW(layout.bar,marker))return false;
-        HRGN current=CreateRectRgn(0,0,0,0);
-        if(!current)return false;
-        bool same=GetWindowRgn(layout.bar,current)!=ERROR&&EqualRgn(current,applied);
-        DeleteObject(current);return same;
-    }
-    static void restore(HWND bar){
-        // The private property lives only as long as this shell window.
-        // Recover a stale shape after an abnormal exit on the next launch.
-        HANDLE original=GetPropW(bar,marker);
-        if(original!=(HANDLE)1&&original!=(HANDLE)2)return;
-        RECT r{};
-        if(!GetWindowRect(bar,&r))return;
-        HRGN full=original==(HANDLE)2?CreateRectRgn(0,0,r.right-r.left,r.bottom-r.top):nullptr;
-        if(original==(HANDLE)2&&!full)return;
-        if(SetWindowRgn(bar,full,TRUE))RemovePropW(bar,marker);
-        else if(full)DeleteObject(full);
-    }
-    static void recover(){
-        HWND main=FindWindowW(L"Shell_TrayWnd",nullptr);
-        if(main)restore(main);
-        HWND b=nullptr;
-        for(int i=0;i<12&&(b=FindWindowExW(nullptr,b,L"Shell_SecondaryTrayWnd",nullptr));i++)restore(b);
-    }
-    void clear(){
-        if(layer){DestroyWindow(layer);layer=nullptr;}
-        if(matches())restore(layout.bar);
-        else if(owned&&IsWindow(layout.bar))RemovePropW(layout.bar,marker);
-        if(applied){DeleteObject(applied);applied=nullptr;}
-        owned=false;
-    }
-    ~Rim(){clear();}
-    bool clip(){
-        HWND bar=layout.bar;
-        if(!layout.valid()||GetPropW(bar,marker))return false;
-        const auto &s=layout.shape;
-        HRGN before=CreateRectRgn(0,0,0,0),full=CreateRectRgn(0,0,s.w,s.h);
-        if(!before||!full){if(before)DeleteObject(before);if(full)DeleteObject(full);return false;}
-        int kind=GetWindowRgn(bar,before);
-        bool free=kind==ERROR||(kind==SIMPLEREGION&&EqualRgn(full,before));
-        DeleteObject(before);DeleteObject(full);
-        if(!free)return false; // leave other taskbar customizations alone
-        applied=outline(s);
-        if(!applied)return false;
-        HRGN region=CreateRectRgn(0,0,0,0);
-        if(!region)return false;
-        if(CombineRgn(region,applied,nullptr,RGN_COPY)==ERROR||
-           !SetPropW(bar,marker,kind==ERROR?(HANDLE)1:(HANDLE)2)){
-            DeleteObject(region);return false;
-        }
-        if(!SetWindowRgn(bar,region,TRUE)){
-            RemovePropW(bar,marker);DeleteObject(region);return false;
-        }
-        owned=true;
-        if(!matches()||!layout.valid()){restore(bar);owned=false;return false;}
-        return true;
-    }
-    bool open(const Layout &entry){
-        layout=entry;
-        auto &s=layout.shape;
-        if(!surface.allocate(s.w,s.h,true))return false;
-        layer=CreateWindowExW(WS_EX_LAYERED|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_TRANSPARENT,
-              wallpaperClass,L"Aether Veil · Glass",WS_POPUP,entry.rect.left,entry.rect.top,
-              s.w,s.h,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
-        return layer&&clip();
-    }
-    bool draw(const float *q,const Overlay &wall,bool light,bool dim,bool motion){
-        const auto &s=layout.shape;
-        material.paint(s,static_cast<uint32_t*>(surface.bits),q,sample(wall,layout.rect),light,dim,motion);
-        BLENDFUNCTION alpha={AC_SRC_OVER,0,255,AC_SRC_ALPHA};
-        POINT src={},dst={layout.rect.left,layout.rect.top};
-        SIZE size={s.w,s.h};
-        if(!UpdateLayeredWindow(layer,nullptr,&dst,&size,surface.dc,&src,0,&alpha,ULW_ALPHA))return false;
-        // Stack directly above this taskbar, below any open flyout or menu.
-        bool top=(GetWindowLongPtrW(layout.bar,GWL_EXSTYLE)&WS_EX_TOPMOST)!=0;
-        if(((GetWindowLongPtrW(layer,GWL_EXSTYLE)&WS_EX_TOPMOST)!=0)!=top&&
-           !SetWindowPos(layer,top?HWND_TOPMOST:HWND_NOTOPMOST,0,0,0,0,
-                         SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER))return false;
-        HWND prev=GetWindow(layout.bar,GW_HWNDPREV);
-        if(prev!=layer||!IsWindowVisible(layer)){
-            if(prev==layer)prev=GetWindow(layer,GW_HWNDPREV);
-            return SetWindowPos(layer,prev?prev:(top?HWND_TOPMOST:HWND_TOP),0,0,0,0,
-                  SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER|SWP_SHOWWINDOW)!=FALSE;
-        }
+// Only the exact companion built with this executable may supply the brush.
+// Hold the verified file open for reading until Windows has opened it.
+struct Companion {
+    std::wstring path=materialPath();
+    HANDLE file=INVALID_HANDLE_VALUE;
+    Companion()=default;
+    Companion(const Companion&)=delete;
+    ~Companion(){if(file!=INVALID_HANDLE_VALUE)CloseHandle(file);}
+    bool verify(){
+        if(path.empty())return false;
+        file=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+        if(file==INVALID_HANDLE_VALUE)return false;
+        BY_HANDLE_FILE_INFORMATION info{};
+        if(!GetFileInformationByHandle(file,&info)||(info.dwFileAttributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY))||
+           info.nFileSizeHigh||info.nFileSizeLow==0||info.nFileSizeLow>4*1024*1024)return false;
+        std::vector<BYTE> bytes(info.nFileSizeLow);DWORD read=0;
+        if(!ReadFile(file,bytes.data(),info.nFileSizeLow,&read,nullptr)||read!=info.nFileSizeLow)return false;
+        BYTE digest[32]{};
+        if(BCryptHash(BCRYPT_SHA256_ALG_HANDLE,nullptr,0,bytes.data(),read,digest,sizeof(digest))<0)return false;
+        constexpr wchar_t digits[]=L"0123456789ABCDEF";
+        for(int i=0;i<32;i++)
+            if(VEIL_GLASS_ID[i*2]!=digits[digest[i]>>4]||VEIL_GLASS_ID[i*2+1]!=digits[digest[i]&15])return false;
         return true;
     }
 };
+// Explorer can retain a mapped library until sign-out. Keep upgrades and
+// removal per-user, without having to restart Explorer or queue a reboot.
+inline bool retireMaterial(){
+    auto path=materialPath();if(path.empty())return false;
+    if(DeleteFileW(path.c_str())||GetLastError()==ERROR_FILE_NOT_FOUND)return true;
+    wchar_t folder[MAX_PATH]{},temp[MAX_PATH]{};
+    DWORD n=GetTempPathW(MAX_PATH,folder);
+    if(!n||n>=MAX_PATH||!GetTempFileNameW(folder,L"AVg",0,temp))return false;
+    if(MoveFileExW(path.c_str(),temp,MOVEFILE_REPLACE_EXISTING))return true;
+    DeleteFileW(temp);return false;
+}
+inline HRESULT openGlass(const std::shared_ptr<Channel> &channel){
+    Companion module;
+    if(!module.verify())return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+    if(channel->done()||channel->bar!=primaryBar())return E_ABORT;
+    static HMODULE xaml=LoadLibraryExW(L"Windows.UI.Xaml.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+    auto start=xaml?reinterpret_cast<decltype(&InitializeXamlDiagnosticsEx)>(GetProcAddress(xaml,"InitializeXamlDiagnosticsEx")):nullptr;
+    if(!start)return E_NOINTERFACE;
+    return start(L"VisualDiagConnection1",ownerOf(channel->bar),nullptr,module.path.c_str(),glassClass,nullptr);
+}
 struct GlassTaskbar {
     std::shared_ptr<Feed> feed;
-    std::vector<std::unique_ptr<Rim>> rims;
+    std::shared_ptr<Channel> link;
     bool enabled=false;
-    ULONGLONG lastUpdate=0;
+    Geometry sent[maxBars]{};
+    ULONGLONG started=0,retry=0,previousStart=0;
+    int failures=0;
+    DWORD lastShell=0;
+    bool blocked=false;
+    bool active()const{return link&&(link->data->active&1);}
+    bool unavailable()const{return blocked||failures>=3;}
+    void drop(){
+        if(link)link->stop();
+        link.reset();for(auto &g:sent)g={};
+    }
     void stop(){
         if(feed){SetEvent(feed->quit);feed.reset();}
-        rims.clear();lastUpdate=0;
+        drop();retry=0;failures=0;
+        if(!enabled){blocked=false;lastShell=0;previousStart=0;}
     }
     ~GlassTaskbar(){stop();}
     bool start(){
@@ -151,48 +87,103 @@ struct GlassTaskbar {
         if(!windows11())return false;
         auto next=std::make_shared<Feed>();
         if(!next->quit)return false;
-        // The reader holds only its own shared snapshot, never a Studio or
-        // window pointer belonging to Veil. A stalled provider cannot block exit.
         try{std::thread(Feed::collect,next).detach();}catch(...){return false;}
-        feed=next;
-        return true;
+        feed=std::move(next);return true;
     }
-    void tick(const Model &model,const Overlay &wall){
-        if(!feed||!enabled)return;
-        std::vector<Layout> items;
-        bool light,motion;
-        ULONGLONG update;
+    bool sendFrame(const Model &model,const Snapshot &next,bool hidden){
+        auto &s=*link->data;
+        int count=int(next.bars.size()),total=0;
+        Geometry areas[maxBars]{};
+        bool same=s.count==count&&bool(s.light)==next.light&&wasMotion==next.motion&&wasDim==model.dim;
+        for(int i=0;i<count;i++){
+            auto &g=areas[i];g=geometry(next.bars[i].shape);
+            if(!g.valid())return false;
+            total+=g.pixels();if(total>maxPixels)return false;
+            if(s.count&&s.views[i].identity!=uint64_t(next.bars[i].bar))return false;
+            if(!(g==sent[i]))same=false;
+        }
+        bool idle=hidden||model.frozen||!next.motion;
+        s.asleep=idle;
+        if(idle&&same)return true;
+        float q[80]{};
+        if(loom_field(next.motion?fmod(model.phase(),120.):0.,q)!=0)return false;
+        // Rendering is done outside the guard. Explorer only copies complete
+        // frames and never waits for a busy or terminating wallpaper process.
+        packed.resize(total);
+        int off=0;
+        for(int i=0;i<count;i++){
+            paint(areas[i],packed.data()+off,q,next.motion,model.dim);
+            off+=areas[i].pixels();
+        }
+        FrameGuard guard(&s);
+        if(!guard)return s.serial!=0;
+        s.light=next.light;
+        off=0;
+        for(int i=0;i<count;i++){
+            if(!s.count)s.views[i].identity=uint64_t(next.bars[i].bar);
+            s.views[i].area=sent[i]=areas[i];s.views[i].offset=off;
+            off+=areas[i].pixels();
+        }
+        if(!s.count)s.count=count;
+        memcpy(s.pixels,packed.data(),total*sizeof(uint32_t));
+        wasMotion=next.motion;wasDim=model.dim;
+        InterlockedIncrement(&s.serial);return true;
+    }
+    std::vector<uint32_t> packed;
+    bool wasMotion=true,wasDim=false;
+    void tick(const Model &model){
+        if(!feed||!enabled||blocked)return;
+        ULONGLONG now=GetTickCount64();
+        if(now<retry)return;
+        Snapshot next;
         {
             std::lock_guard<std::mutex> lock(feed->mutex);
-            update=feed->updated;
-            if(!update||GetTickCount64()-update>3500){rims.clear();return;}
-            items=feed->items;light=feed->light;motion=feed->motion;
+            if(feed->updated&&now<=feed->updated+5000)next=feed->layout;
         }
-        // If a taskbar moves, auto-hides, is recreated, or becomes obscured,
-        // put its original region back before computing any new pixels.
-        items.erase(std::remove_if(items.begin(),items.end(),[](const Layout &l){
-            return !l.valid()||covered(l);
-        }),items.end());
-        bool changed=lastUpdate!=update;
-        lastUpdate=update;
-        rims.erase(std::remove_if(rims.begin(),rims.end(),[&](const std::unique_ptr<Rim> &r){
-            if(!r->layout.valid()||(changed&&!r->matches()))return true;
-            for(auto &l:items)if(l.bar==r->layout.bar&&l.shape==r->layout.shape)return false;
-            return true;
-        }),rims.end());
-        if(items.empty())return;
-        float q[80]={};
-        if(loom_field(motion?fmod(model.phase(),120.):0.,q)!=0){rims.clear();return;}
-        for(auto &l:items){
-            auto it=std::find_if(rims.begin(),rims.end(),[&](const std::unique_ptr<Rim> &r){
-                return l.bar==r->layout.bar;
-            });
-            if(it==rims.end()){
-                auto rim=std::make_unique<Rim>();
-                if(!rim->open(l))continue;
-                rims.push_back(std::move(rim));it=rims.end()-1;
+        if(next.bars.empty()||next.bars.size()>maxBars){drop();return;}
+        bool hidden=true;
+        for(const auto &layout:next.bars){
+            RECT r{};MONITORINFO m{};m.cbSize=sizeof(m);
+            if(!GetWindowRect(layout.bar,&r)||r.right-r.left!=layout.shape.w||r.bottom-r.top!=layout.shape.h||
+               !GetMonitorInfoW(MonitorFromWindow(layout.bar,MONITOR_DEFAULTTONEAREST),&m)){drop();return;}
+            if(IsWindowVisible(layout.bar)&&r.top<m.rcMonitor.bottom-3)hidden=false;
+        }
+        HWND main=next.bars.front().bar;
+        DWORD shell=ownerOf(main);
+        if(!shell){drop();return;}
+        if(lastShell&&lastShell!=shell){
+            // A shell which exits immediately after activation must not be
+            // placed in an automatic re-attachment loop.
+            if(now-previousStart<30000){blocked=true;drop();return;}
+            drop();failures=0;
+        }
+        if(link){
+            auto &s=*link->data;
+            if(link->bar!=main||link->done()||int(next.bars.size())!=s.count){drop();return;}
+            if(s.issue||(!(s.active&1)&&now-started>6000)){
+                ++failures;retry=now+2000*failures;drop();return;
             }
-            if(!(*it)->draw(q,wall,light,model.dim,motion))rims.erase(it);
+            if(s.active&&now-started>10000)failures=0;
+        }
+        if(failures>=3)return;
+        bool creating=!link;
+        if(creating){
+            link=std::make_shared<Channel>();
+            if(!link->connect(true)){link.reset();retry=now+350;return;}
+        }
+        link->beat();
+        if(!sendFrame(model,next,hidden)){drop();return;}
+        if(creating){
+            started=previousStart=now;lastShell=shell;
+            try{
+                std::thread([connection=link]()noexcept{
+                    HRESULT init=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+                    HRESULT result=init;
+                    try{if(SUCCEEDED(init))result=openGlass(connection);}catch(...){result=E_FAIL;}
+                    if(FAILED(result))connection->data->issue=result;
+                    if(SUCCEEDED(init))CoUninitialize();
+                }).detach();
+            }catch(...){drop();blocked=true;}
         }
     }
 };

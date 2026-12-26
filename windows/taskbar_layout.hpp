@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-#include "glass_material.hpp"
+#include "glass_channel.hpp"
 #include <uiautomation.h>
 #include <mutex>
 #include <thread>
@@ -18,33 +18,57 @@ template<class T> struct Ref {
 };
 struct Layout {
     HWND bar=nullptr;
-    DWORD pid=0;
     RECT rect{};
     Islands shape;
-    bool valid()const{
-        RECT current{};DWORD id=0;
-        return bar&&IsWindowVisible(bar)&&GetWindowThreadProcessId(bar,&id)&&
-               id==pid&&GetWindowRect(bar,&current)&&EqualRect(&current,&rect);
-    }
+};
+struct Snapshot {
+    std::vector<Layout> bars;
+    bool light=false,motion=true;
 };
 inline bool windows11(){
     OSVERSIONINFOEXW v{};v.dwOSVersionInfoSize=sizeof(v);v.dwBuildNumber=22000;
     return VerifyVersionInfoW(&v,VER_BUILDNUMBER,VerSetConditionMask(0,VER_BUILDNUMBER,VER_GREATER_EQUAL))!=FALSE;
 }
+inline bool preference(const wchar_t *name,DWORD fallback){
+    DWORD value=0,size=sizeof(value);
+    if(RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                    name,RRF_RT_REG_DWORD,nullptr,&value,&size)!=ERROR_SUCCESS)value=fallback;
+    return value!=0;
+}
 inline bool available(){
     HIGHCONTRASTW contrast{};contrast.cbSize=sizeof(contrast);
-    if(!SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(contrast),&contrast,0)||
-       (contrast.dwFlags&HCF_HIGHCONTRASTON))return false;
-    APPBARDATA appbar{};appbar.cbSize=sizeof(appbar);
-    return (SHAppBarMessage(ABM_GETSTATE,&appbar)&ABS_AUTOHIDE)==0;
+    return SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(contrast),&contrast,0)&&
+           !(contrast.dwFlags&HCF_HIGHCONTRASTON)&&preference(L"EnableTransparency",1);
 }
-inline bool bottomBar(HWND bar,RECT &r){
+inline bool bottomBar(HWND bar,RECT &r,int &bottom){
     MONITORINFO m{};m.cbSize=sizeof(m);
-    if(!IsWindowVisible(bar)||!GetWindowRect(bar,&r)||
-       !GetMonitorInfoW(MonitorFromWindow(bar,MONITOR_DEFAULTTONULL),&m))return false;
-    int h=r.bottom-r.top;
-    return h>=28&&h<=225&&abs(r.bottom-m.rcMonitor.bottom)<=2&&
-           abs(r.left-m.rcMonitor.left)<=2&&abs(r.right-m.rcMonitor.right)<=2;
+    if(!bar||!GetWindowRect(bar,&r)||
+       !GetMonitorInfoW(MonitorFromWindow(bar,MONITOR_DEFAULTTONEAREST),&m))return false;
+    bottom=m.rcMonitor.bottom;
+    if(r.bottom-r.top<28||r.bottom-r.top>192||r.bottom<bottom||r.top>bottom||
+       abs(r.left-m.rcMonitor.left)>2||abs(r.right-m.rcMonitor.right)>2||
+       (GetWindowLongPtrW(bar,GWL_EXSTYLE)&WS_EX_LAYOUTRTL))return false;
+    return true;
+}
+inline int trayEdge(HWND bar,const RECT &r){
+    RECT b{};HWND notify=FindWindowExW(bar,nullptr,L"TrayNotifyWnd",nullptr);
+    if(!notify||!GetWindowRect(notify,&b)||b.left<r.left+(r.right-r.left)/3||
+       b.right<r.right-(r.bottom-r.top)||b.left>=r.right)return -1;
+    return int(b.left-r.left);
+}
+// An auto-hidden taskbar still has its native notification area and task
+// switcher. Keep the last measured button geometry across the slide. At
+// sign-in, bootstrap a centered layout from these two shell anchors.
+inline Islands hiddenLayout(HWND bar,const RECT &r,const Layout *prior,const Islands *main){
+    int w=int(r.right-r.left),h=int(r.bottom-r.top),tray=trayEdge(bar,r);
+    bool primary=!main;
+    HWND band=FindWindowExW(bar,nullptr,primary?L"ReBarWindow32":L"WorkerW",nullptr);
+    HWND strip=band?FindWindowExW(band,nullptr,primary?L"MSTaskSwWClass":L"MSTaskListWClass",nullptr):nullptr;
+    HWND start=FindWindowExW(bar,nullptr,L"Start",nullptr);
+    RECT b{},button{};
+    bool valid=strip&&start&&GetWindowRect(strip,&b)&&GetWindowRect(start,&button)&&button.left<=b.left;
+    return anchors(w,h,valid?int(button.left-r.left):-1,int(button.right-button.left),
+                   valid?int(b.right-r.left):0,tray,primary,prior?&prior->shape:nullptr,main);
 }
 struct Reader {
     Ref<IUIAutomation> api;
@@ -63,20 +87,10 @@ struct Reader {
                SUCCEEDED(cache->AddProperty(UIA_ControlTypePropertyId))&&
                SUCCEEDED(cache->AddProperty(UIA_ClassNamePropertyId));
     }
-    void measure(std::vector<Layout> &out,HWND bar,bool primary){
-        Layout entry;entry.bar=bar;
-        DWORD shell=0;GetWindowThreadProcessId(GetShellWindow(),&shell);
-        if(!shell||!GetWindowThreadProcessId(bar,&entry.pid)||entry.pid!=shell||
-           !bottomBar(bar,entry.rect)||(GetWindowLongPtrW(bar,GWL_EXSTYLE)&WS_EX_LAYOUTRTL))return;
+    void measure(Layout &entry,bool primary){
+        HWND bar=entry.bar;
         RECT r=entry.rect;
-        int w=r.right-r.left,h=r.bottom-r.top,tray=-1;
-        // Windows exposes the notification area as a child on some builds
-        // and as individual XAML automation peers on others.
-        RECT notify{};
-        HWND area=FindWindowExW(bar,nullptr,L"TrayNotifyWnd",nullptr);
-        if(area&&IsWindowVisible(area)&&GetWindowRect(area,&notify)&&
-           notify.left>r.left+w/3&&notify.right>=r.right-h&&notify.left<r.right)
-            tray=notify.left-r.left;
+        int w=r.right-r.left,h=r.bottom-r.top,tray=trayEdge(bar,r);
         Ref<IUIAutomationElement> root;
         Ref<IUIAutomationElementArray> list;
         int n=0;
@@ -124,40 +138,54 @@ struct Reader {
                 if(l>w/2)tray=l;
             }
         }
-        entry.shape=arrange(w,h,std::move(controls),tray,primary);
-        if(!entry.shape.parts.empty()&&entry.valid())out.push_back(std::move(entry));
+        auto shape=arrange(w,h,std::move(controls),tray,primary);
+        if(!shape.parts.empty())entry.shape=std::move(shape);
     }
 };
 struct Feed {
     std::mutex mutex;
     HANDLE quit=CreateEventW(nullptr,TRUE,FALSE,nullptr);
-    std::vector<Layout> items;
+    Snapshot layout;
     ULONGLONG updated=0;
-    bool light=false,motion=true;
     ~Feed(){if(quit)CloseHandle(quit);}
     static void collect(std::shared_ptr<Feed> f){
         SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
         if(FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED)))return;
         {
             Reader reader;
-            if(reader.open())do{
-                std::vector<Layout> fresh;
-                if(available()){
-                    reader.measure(fresh,FindWindowW(L"Shell_TrayWnd",nullptr),true);
-                    HWND bar=nullptr;
-                    for(int i=0;i<12&&(bar=FindWindowExW(nullptr,bar,L"Shell_SecondaryTrayWnd",nullptr));i++)
-                        reader.measure(fresh,bar,false);
+            Snapshot previous;
+            if(reader.open())for(;;){
+                Snapshot next;
+                HWND main=primaryBar();
+                auto measure=[&](HWND bar){
+                    Layout entry;entry.bar=bar;
+                    int bottom=0;
+                    if(!bottomBar(bar,entry.rect,bottom)||ownerOf(bar)!=ownerOf(main))return;
+                    const Layout *prior=nullptr;
+                    for(const auto &p:previous.bars)if(p.bar==bar)prior=&p;
+                    entry.shape=hiddenLayout(bar,entry.rect,prior,bar==main?nullptr:&next.bars.front().shape);
+                    if(entry.rect.bottom==bottom&&IsWindowVisible(bar))reader.measure(entry,bar==main);
+                    if(!entry.shape.parts.empty())next.bars.push_back(std::move(entry));
+                };
+                if(main&&available()){
+                    measure(main);
+                    HWND other=nullptr;
+                    if(!next.bars.empty()){
+                        while(next.bars.size()<maxBars&&(other=FindWindowExW(nullptr,other,L"Shell_SecondaryTrayWnd",nullptr)))
+                            measure(other);
+                    }
+                    next.light=preference(L"SystemUsesLightTheme",0);
+                    BOOL animate=TRUE;SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animate,0);
+                    next.motion=animate!=FALSE;
                 }
-                DWORD value=0,size=sizeof(value);
-                RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-                             L"SystemUsesLightTheme",RRF_RT_REG_DWORD,nullptr,&value,&size);
-                BOOL animate=TRUE;SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animate,0);
+                previous=next;
                 {
                     std::lock_guard<std::mutex> lock(f->mutex);
-                    f->items.swap(fresh);f->light=value!=0;f->motion=animate!=FALSE;
+                    f->layout=std::move(next);
                     f->updated=GetTickCount64();
                 }
-            }while(WaitForSingleObject(f->quit,680)==WAIT_TIMEOUT);
+                if(WaitForSingleObject(f->quit,660)!=WAIT_TIMEOUT)break;
+            }
         }
         CoUninitialize();
     }

@@ -19,10 +19,11 @@ struct Islands {
         return w==b.w&&h==b.h&&margin==b.margin&&parts==b.parts;
     }
 };
+inline int lipWidth(int h){return std::max(3,(h*11+24)/48);}
 inline Islands arrange(int w,int h,std::vector<Span> buttons,int tray,bool primary){
     Islands shape;
     // Require a measured app group and, on the main display, a known tray.
-    if(h<28||h>225||w<6*h||w>32768||buttons.empty()||buttons.size()>256||
+    if(h<28||h>192||w<6*h||w>8192||buttons.empty()||buttons.size()>256||
        (primary&&(tray<w/3||tray>=w)))return shape;
     for(auto &b:buttons)if(b.l<0||b.r>w||b.r<=b.l)return shape;
     if(tray>0&&tray<w){
@@ -30,7 +31,7 @@ inline Islands arrange(int w,int h,std::vector<Span> buttons,int tray,bool prima
         buttons.push_back({tray,w});
     }
     std::sort(buttons.begin(),buttons.end(),[](Span a,Span b){return a.l<b.l;});
-    int lip=std::max(3,h/5),pad=std::max(2,h/14);
+    int lip=lipWidth(h),pad=std::max(2,(h+8)/16);
     shape.w=w;shape.h=h;shape.margin=pad;
     for(auto b:buttons){
         Span block={std::max(pad,b.l-lip),std::min(w-pad,b.r+lip)};
@@ -55,155 +56,134 @@ inline Islands arrange(int w,int h,std::vector<Span> buttons,int tray,bool prima
     }
     return shape;
 }
-inline float sat(float x){return std::clamp(x,0.f,1.f);}
-inline float sq(float x){return x*x;}
-inline float smooth(float x){x=sat(x);return x*x*(3.f-2.f*x);}
-struct RGB {
-    float r,g,b;
-    RGB operator+(RGB f)const{return {r+f.r,g+f.g,b+f.b};}
-    RGB operator*(float f)const{return {r*f,g*f,b*f};}
-};
-inline RGB blend(RGB a,RGB b,float t){return a*(1.f-t)+b*t;}
-inline RGB rgb(uint32_t p){
-    return {float((p>>16)&255),float((p>>8)&255),float(p&255)};
+// Windows sometimes sizes the hidden task switcher to the whole monitor.
+// This is a placeholder, not a change to the actual buttons. Prefer the last
+// verified layout. On first reveal use the main Start group as a size hint
+// until the secondary tray and task list expose their automation peers.
+inline Islands anchors(int w,int h,int start,int startWidth,int end,int tray,bool primary,
+                       const Islands *prior,const Islands *main){
+    if(w<168||w>8192||h<28||h>192||w<6*h)return {};
+    bool known=prior&&prior->w==w&&prior->h==h&&!prior->parts.empty();
+    bool usable=start>=0&&startWidth>0&&startWidth<=2*h&&end>start&&end<w;
+    if(!usable){
+        if(known)return *prior;
+        if(primary||!main||main->parts.empty()||main->h<28)return {};
+        Span largest{};
+        for(auto p:main->parts){
+            if(p.r>=main->w-main->margin)continue;
+            if(p.r-p.l>largest.r-largest.l)largest=p;
+        }
+        if(largest.r<=largest.l)return {};
+        int width=(largest.r-largest.l-2*lipWidth(main->h))*h/main->h;
+        if(width<1||width>w-h)return {};
+        start=largest.l>main->w/6?(w-width+1)/2:0;end=start+width;
+    }else{
+        if(known){
+            for(auto part:prior->parts){
+                if(std::abs(part.l-std::max(prior->margin,start-lipWidth(h)))<=1&&part.r>=end&&
+                   (tray<=0||std::abs(prior->parts.back().l-tray+lipWidth(h))<=1))return *prior;
+            }
+        }
+        if(start>w/6&&start<w/2)end=std::max(end,w-start+(startWidth&1));
+    }
+    if(!primary&&tray<0)tray=w-(8*h+2)/5;
+    if(tray<=end)return known?*prior:Islands{};
+    return arrange(w,h,{{start,end}},tray,primary);
 }
-inline uint32_t premul(RGB c,float a){
-    unsigned alpha=(unsigned)(sat(a)*255+.5f);
-    auto chan=[alpha](float v){return unsigned(sat(v/255.f)*alpha+.5f);};
-    return (alpha<<24)|(chan(c.r)<<16)|(chan(c.g)<<8)|chan(c.b);
+struct FilmColor {
+    float r,g,b;
+    FilmColor operator+(FilmColor x)const{return {r+x.r,g+x.g,b+x.b};}
+    FilmColor operator*(float v)const{return {r*v,g*v,b*v};}
+};
+inline float sat(float f){return std::clamp(f,0.f,1.f);}
+inline float sq(float a){return a*a;}
+inline float ease(float x){x=sat(x);return x*x*(3-2*x);}
+inline FilmColor mix(FilmColor a,FilmColor b,float v){return a*(1-v)+b*v;}
+inline uint32_t ink(FilmColor c,float a){
+    unsigned t=unsigned(sat(a)*255+.5f);
+    auto ch=[t](float n){return unsigned(sat(n/255)*t+.5f);};
+    return (t<<24)|(ch(c.r)<<16)|(ch(c.g)<<8)|ch(c.b);
+}
+// A translucent film only. The system's XAML brush handles the optical
+// background, and the shell's controls above the brush are untouched.
+inline void drawFilm(uint32_t *dst,int w,int h,int offset,int width,const float* q,bool motion,bool dim){
+    const FilmColor ice{54,198,255},violet{149,115,255},rose{253,116,187},warm{255,188,123};
+    const float r=.5f*h,dp=21.f/r;
+    for(int x=0;x<w;x++){
+        float dx=x+.5f-std::clamp(x+.5f,r,w-r);
+        float a=(x+offset)*1.10f/h,c=cosf(a),s=sinf(a);
+        float c2=c*c-s*s,s2=2*c*s;
+        float p=s*q[10]-c*q[11],v=c*q[8]+s*q[9],z=s2*q[6]-c2*q[7];
+        float y1=.39f*p+.11f*z-.14f;
+        float y2=.38f*v-.15f*(s2*q[12]+c2*q[13])+.11f;
+        float y3=.24f*(s*q[2]+c*q[3])+.21f*z;
+        FilmColor a1=mix(ice,violet,sat(.5f+.54f*(c*q[6]+s*q[7])));
+        FilmColor a2=mix(rose,warm,sat(.46f+.54f*(s*q[4]+c*q[5])));
+        FilmColor a3=mix(violet,rose,sat(.5f-.46f*v));
+        float bin=31*sat((x+offset+.5f)/width);
+        int k=int(bin);
+        float energy=q[32+k]*(1.f-bin+k)+q[32+std::min(k+1,31)]*(bin-k);
+        float drive=motion?(dim?.56f:1.f)*(.83f+.17f*energy/(.029f+energy)):0.f;
+        for(int y=0;y<h;y++){
+            const float dy=y+.5f-r;
+            float d=(r-sqrtf(dx*dx+dy*dy))*dp;
+            uint32_t &pixel=dst[y*w+x];
+            pixel=0;
+            if(d<-.8f)continue;
+            const float nx=dx/r,ny=dy/r;
+            float glint=sq(sat(-.68f*nx-.76f*ny))+.54f*sq(sat(.82f*nx+.54f*ny));
+            float lens=.026f*sat(.35f-.65f*ny)+(.023f+.122f*glint)*ease(1-d/3.6f);
+            float shadow=.047f*ease(1-std::abs(d-3.f)/3.6f)*sat(.64f+ny);
+            auto wave=[](float dist){return sq(sat(1-sq(dist)));};
+            float fade=drive*ease((d-3.8f)/4.1f);
+            float b1=(.093f*wave((ny-y1)*1.74f)+.040f*wave((ny-y1)*4.5f))*fade;
+            float b2=(.084f*wave((ny-y2)*1.82f)+.033f*wave((ny-y2)*4.0f))*fade;
+            float b3=.054f*wave((ny-y3)*2.15f)*fade;
+            float sum=lens+shadow+b1+b2+b3;
+            if(sum<.001f)continue;
+            FilmColor radiance=FilmColor{229,241,255}*lens+FilmColor{12,16,31}*shadow+a1*b1+a2*b2+a3*b3;
+            pixel=ink(radiance*(1/sum),std::min(.195f,sum)*ease(d+.48f));
+        }
+    }
 }
 
-// A source row can be bottom-up (Veil's GL surface) or top-down (tests).
-struct Backdrop {
-    const uint32_t *origin=nullptr;
-    int width=0,height=0,stride=0;
-};
-// Two separable box passes at quarter resolution soften the wallpaper.
-// Only a narrow strip of our own frame is sampled, never the Windows screen.
-class Frost {
-    std::vector<RGB> a,b;
-    int w=0,h=0;
-    void blur(int radius,int lines,int length,int step,int advance){
-        for(int y=0;y<lines;y++){
-            const RGB *src=a.data()+y*advance;
-            RGB *dst=b.data()+y*advance;
-            RGB sum{};
-            for(int j=-radius;j<=radius;j++)sum=sum+src[std::max(0,j)*step];
-            float inv=1.f/(2*radius+1);
-            for(int x=0;x<length;x++){
-                dst[x*step]=sum*inv;
-                sum=sum+src[std::min(length-1,x+radius+1)*step]+src[std::max(0,x-radius)*step]*-1.f;
-            }
+// The companion receives tightly packed premultiplied tiles. Pixel data is
+// always generated in Veil. The system backdrop never leaves the compositor.
+struct Geometry {
+    int w,h,pad,count;
+    Span parts[3];
+    int height()const{return h-pad*2;}
+    bool valid()const{
+        if(w<168||w>8192||h<28||h>192||h*6>w||pad<1||pad>h/5||count<1||count>3)return false;
+        for(int i=0;i<count;i++){
+            auto p=parts[i];
+            if(p.l<pad||p.l>=w||p.r<=p.l||p.r>w-pad||p.r-p.l<height()||(i>0&&parts[i-1].r>=p.l))return false;
         }
-        a.swap(b);
+        return true;
     }
-public:
-    void prepare(Backdrop source,int height){
-        w=h=0;
-        if(!source.origin||source.width<8||source.height<height)return;
-        w=(source.width+3)/4;h=(source.height+3)/4;a.resize(w*h);b.resize(w*h);
-        for(int y=0;y<h;y++)for(int x=0;x<w;x++){
-            int sx=std::min(4*x+1,source.width-2),sy=std::min(4*y+1,source.height-2);
-            auto p=source.origin+sy*source.stride+sx;
-            a[y*w+x]=(rgb(p[0])+rgb(p[1])+rgb(p[source.stride])+rgb(p[source.stride+1]))*.25f;
-        }
-        int radius=std::max(1,height/24);
-        for(int pass=0;pass<2;pass++){
-            blur(std::min(radius,w-1),h,w,1,w);
-            blur(std::min(radius,h-1),w,h,w,1);
-        }
+    bool operator==(const Geometry &b)const{
+        if(w!=b.w||h!=b.h||pad!=b.pad||count!=b.count||!valid())return false;
+        for(int i=0;i<count;i++)if(!(parts[i]==b.parts[i]))return false;
+        return true;
     }
-    RGB at(float x,float y,RGB base)const{
-        if(!w)return base;
-        x=std::clamp(x*.25f,0.f,float(w-1));
-        y=std::clamp(y*.25f,0.f,float(h-1));
-        int i=(int)x,j=(int)y,x1=std::min(w-1,i+1),y1=std::min(h-1,j+1);
-        return blend(blend(a[j*w+i],a[j*w+x1],x-i),blend(a[y1*w+i],a[y1*w+x1],x-i),y-j);
+    int pixels()const{
+        int total=0;
+        for(int i=0;i<count;i++)total+=(parts[i].r-parts[i].l)*height();
+        return total;
     }
 };
-struct Material {
-    Frost frost;
-    // The glass rim is static. Three luminous ribbons share a continuous
-    // horizontal phase across all islands. Their shape, hue and energy follow
-    // the AetherLang coherences and QFT spectrum.
-    static float band(float z){float t=sat(1.f-z*z);return t*t;}
-    void paint(const Islands &shape,uint32_t *dst,const float *q,Backdrop src,
-               bool light,bool dim,bool shimmer){
-        int w=shape.w,h=shape.h;
-        std::fill_n(dst,w*h,0u);
-        frost.prepare(src,h);
-        const int top=std::max(0,src.height-h);
-        float radius=.5f*h-shape.margin;
-        const RGB ice{42,210,255},iris{133,92,255},rose{255,89,184},gold{255,181,81};
-        const RGB pearl{246,250,255},edgeHue{166,196,238};
-        RGB base=light?RGB{203,219,240}:RGB{33,48,79};
-        for(auto s:shape.parts){
-            float left=s.l+radius,right=s.r-radius;
-            for(int x=std::max(0,s.l-3);x<std::min(w,s.r+3);x++){
-                float u=(x+.5f)/w,a=(x+.5f)*1.21f/h;
-                float c=cosf(a),sn=sinf(a);
-                float c2=c*c-sn*sn,s2=2.f*sn*c;
-                float p=sn*q[10]-c*q[11],v=c*q[8]+sn*q[9],z=s2*q[6]-c2*q[7];
-                float wave1=.44f*p+.12f*z-.13f;
-                float wave2=.39f*v-.17f*(s2*q[12]+c2*q[13])+.12f;
-                float wave3=.26f*(sn*q[2]+c*q[3])+.20f*z-.02f;
-                RGB first=blend(ice,iris,sat(.5f+.54f*(c*q[6]+sn*q[7])));
-                RGB second=blend(rose,gold,sat(.44f+.53f*(sn*q[4]+c*q[5])));
-                RGB third=blend(iris,rose,sat(.51f-.48f*v));
-                float bin=sat(u)*31;int k=(int)bin;
-                float mass=q[32+k]*(1.f-bin+k)+q[32+std::min(k+1,31)]*(bin-k);
-                float energy=mass/(.029f+mass);
-                float drive=shimmer?(dim?.56f:1.f)*(.82f+.18f*energy):0.f;
-                float dx=x+.5f-std::clamp(x+.5f,left,right);
-                for(int y=0;y<h;y++){
-                    float dy=y+.5f-h*.5f;
-                    float distance=radius-sqrtf(dx*dx+dy*dy);
-                    if(distance<-.55f){
-                        float shadow=sat(1.f+.38f*distance);
-                        if(shadow>0)dst[y*w+x]=premul({5,10,29},shadow*.19f);
-                        continue;
-                    }
-                    float d=distance*22.f/radius;
-                    float edge=smooth((6.3f-d)*.16f);
-                    float rim=sat(1.18f-fabsf(d-.52f));
-                    float caustic=sq(sat(1.f-fabsf(d-2.25f)/1.45f));
-                    float slope=.5f-.5f*dy/radius;
-                    float lens=edge*(.38f+.40f*edge);
-                    // Bend the image inward at the bevel and slightly separate
-                    // wavelengths. Texture remains stable when motion is off.
-                    float sx=x-dx*lens,sy=top+y-dy*lens;
-                    RGB bg=frost.at(sx,sy,base);
-                    if(edge>.12f){
-                        bg.r=frost.at(sx-1.8f*edge,sy+edge,base).r;
-                        bg.b=frost.at(sx+1.8f*edge,sy-edge,base).b;
-                    }
-                    unsigned hash=(x*131u+y*8191u)*2654435761u;
-                    float grain=(float((hash^(hash>>15))&255)/255.f-.5f)*5.f;
-                    RGB tint=blend(bg,base,(light?.81f:.58f)-.30f*edge);
-                    tint=tint+RGB{grain,grain,grain};
-                    tint=blend(tint,pearl,.07f+.19f*sq(slope));
-                    tint=blend(tint,edgeHue,.12f*edge+.28f*caustic);
-                    tint=blend(tint,pearl,rim*(.29f+.37f*slope));
-                    float alpha=.044f+.042f*sq(slope)+edge*(.12f+.10f*slope)+
-                                rim*(.19f+.18f*slope)+.085f*caustic;
-                    if(d>4.f&&drive>0){
-                        float y0=dy/radius;
-                        float l1=y0-wave1,l2=y0-wave2,l3=y0-wave3;
-                        float a1=.105f*band(l1*2.45f)+.096f*band(l1*13.f);
-                        float a2=.093f*band(l2*2.8f)+.077f*band(l2*14.f);
-                        float a3=.061f*band(l3*2.5f)+.030f*band(l3*10.f);
-                        float sum=a1+a2+a3;
-                        if(sum>.0001f){
-                            RGB ink=(first*a1+second*a2+third*a3)*(1.f/sum);
-                            float film=std::min(.21f-alpha,sum*drive*smooth((d-4.f)*.20f));
-                            film=std::max(film,0.f);
-                            tint=blend(tint,ink,film/(alpha+film));alpha+=film;
-                        }
-                    }
-                    dst[y*w+x]=premul(tint,sat(alpha)*sat(distance+.55f));
-                }
-            }
-        }
+inline Geometry geometry(const Islands &shape){
+    if(shape.parts.size()>3)return {};
+    Geometry g{shape.w,shape.h,shape.margin,int(shape.parts.size()),{}};
+    std::copy(shape.parts.begin(),shape.parts.end(),g.parts);
+    return g.valid()?g:Geometry{};
+}
+inline void paint(const Geometry &g,uint32_t *pixels,const float *q,bool motion,bool dim){
+    for(int i=0;i<g.count;i++){
+        auto part=g.parts[i];
+        int width=part.r-part.l;
+        drawFilm(pixels,width,g.height(),part.l,g.w,q,motion,dim);
+        pixels+=width*g.height();
     }
-};
+}
 } // namespace veilbar
