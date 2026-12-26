@@ -7,7 +7,7 @@
 
 struct LoginLink {
     std::wstring link, state, exe;
-    enum class Status { absent, enabled, other, error };
+    enum class Status { absent, enabled, previous, other, error };
     static std::wstring folder(REFKNOWNFOLDERID id){
         PWSTR raw=nullptr;
         if(FAILED(SHGetKnownFolderPath(id,KF_FLAG_DEFAULT,nullptr,&raw)))return {};
@@ -43,12 +43,20 @@ struct LoginLink {
         if(!s.file||FAILED(s.file->Load(link.c_str(),STGM_READ))||
            FAILED(s.item->GetPath(path,MAX_PATH,nullptr,SLGP_RAWPATH))||
            FAILED(s.item->GetArguments(args,128)))return Status::other;
-        return _wcsicmp(path,exe.c_str())==0&&wcscmp(args,L"--startup")==0?Status::enabled:Status::other;
+        if(wcscmp(args,L"--startup")!=0)return Status::other;
+        if(_wcsicmp(path,exe.c_str())==0)return Status::enabled;
+        // Prior portable builds may have been moved or deleted. Only migrate
+        // our own fully identified shortcut on an explicit setup request.
+        wchar_t description[160]={};
+        if(SUCCEEDED(s.item->GetDescription(description,160))&&
+            wcscmp(description,L"Aether Veil · 登录后自动启动")==0)return Status::previous;
+        return Status::other;
     }
-    bool set(bool enable)const{
+    bool set(bool enable,bool migrate=false)const{
         Status was=status();
-        if(was==Status::enabled)return enable||(DeleteFileW(link.c_str())&&status()==Status::absent);
-        if(was!=Status::absent)return false; // leave unrelated shortcuts intact
+        bool moving=migrate&&was==Status::previous;
+        if(was==Status::enabled||(moving&&!enable))return enable||(DeleteFileW(link.c_str())&&status()==Status::absent);
+        if(was!=Status::absent&&!moving)return false;
         if(!enable)return true;
         Shortcut s;
         std::wstring work=exe.substr(0,exe.find_last_of(L"\\/"));
@@ -57,13 +65,32 @@ struct LoginLink {
            FAILED(s.item->SetWorkingDirectory(work.c_str()))||
            FAILED(s.item->SetIconLocation(exe.c_str(),0))||
            FAILED(s.item->SetDescription(L"Aether Veil · 登录后自动启动")))return false;
-        // Publish only a complete shortcut. Never overwrite an existing item.
+        // Publish atomically. Do not replace unrelated shortcuts.
         std::wstring temp=link+L"."+std::to_wstring(GetCurrentProcessId())+L".tmp";
         if(GetFileAttributesW(temp.c_str())!=INVALID_FILE_ATTRIBUTES)return false;
-        if(FAILED(s.file->Save(temp.c_str(),TRUE))||!MoveFileW(temp.c_str(),link.c_str())){
+        if(FAILED(s.file->Save(temp.c_str(),TRUE))||status()!=was||
+           !MoveFileExW(temp.c_str(),link.c_str(),MOVEFILE_WRITE_THROUGH|(moving?MOVEFILE_REPLACE_EXISTING:0))){
             DeleteFileW(temp.c_str());return false;
         }
         return status()==Status::enabled;
+    }
+    // Windows retains the user's own Startup Apps veto. Do not rewrite it.
+    static bool disabledByWindows(){
+        BYTE data[64]={};DWORD n=sizeof(data);
+        return RegGetValueW(HKEY_CURRENT_USER,
+            L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\StartupFolder",
+            L"Aether Veil.lnk",RRF_RT_REG_BINARY,nullptr,data,&n)==ERROR_SUCCESS&&n>=4&&
+            (data[0]==3||data[0]==7);
+    }
+    static bool glassEnabled(){
+        DWORD value=0,n=sizeof(value);
+        return RegGetValueW(HKEY_CURRENT_USER,L"Software\\AetherVeil",L"GlassTaskbar",
+            RRF_RT_REG_DWORD,nullptr,&value,&n)==ERROR_SUCCESS&&value==1;
+    }
+    static bool glassEnabled(bool on){
+        DWORD value=on?1:0;
+        return RegSetKeyValueW(HKEY_CURRENT_USER,L"Software\\AetherVeil",L"GlassTaskbar",
+            REG_DWORD,&value,sizeof(value))==ERROR_SUCCESS;
     }
     struct Snapshot{
         uint32_t version,rate,dim,active;
@@ -122,9 +149,15 @@ struct LoginLink {
         ok=ok&&probe.save(source)&&probe.load(restore,active)&&!active&&probe.set(false)
              &&probe.status()==Status::absent;
         if(ok){
+            LoginLink old=probe;
+            old.exe=root+L"\\Aether-Veil-0.6.0-Windows-x64.exe";
+            ok=old.set(true)&&probe.status()==Status::previous&&!probe.set(true)&&
+               probe.set(true,true)&&probe.status()==Status::enabled&&probe.set(false);
+        }
+        if(ok){
             HANDLE foreign=CreateFileW(probe.link.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
             ok=foreign!=INVALID_HANDLE_VALUE;
-            if(ok){CloseHandle(foreign);ok=!probe.set(true)&&!probe.set(false)&&GetFileAttributesW(probe.link.c_str())!=INVALID_FILE_ATTRIBUTES;}
+            if(ok){CloseHandle(foreign);ok=!probe.set(true,true)&&!probe.set(false,true)&&GetFileAttributesW(probe.link.c_str())!=INVALID_FILE_ATTRIBUTES;}
         }
         DeleteFileW(probe.link.c_str());DeleteFileW(probe.state.c_str());RemoveDirectoryW(root.c_str());
         return ok;

@@ -8,8 +8,8 @@
 14 RCDATA "AetherLang-LICENSE"
 15 RCDATA "glass/SOURCE.txt"
 1 VERSIONINFO
- FILEVERSION 0,6,0,0
- PRODUCTVERSION 0,6,0,0
+ FILEVERSION 0,7,0,0
+ PRODUCTVERSION 0,7,0,0
  FILEOS VOS_NT_WINDOWS32
  FILETYPE VFT_APP
 BEGIN
@@ -19,8 +19,8 @@ BEGIN
   BEGIN
    VALUE "FileDescription", "Aether Veil"
    VALUE "ProductName", "Aether Veil"
-   VALUE "FileVersion", "0.6.0"
-   VALUE "ProductVersion", "0.6.0"
+   VALUE "FileVersion", "0.7.0"
+   VALUE "ProductVersion", "0.7.0"
    VALUE "OriginalFilename", "Aether Veil.exe"
    VALUE "LegalCopyright", "Aether Veil - MIT"
   END

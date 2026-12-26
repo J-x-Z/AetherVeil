@@ -42,13 +42,17 @@ You can preview either effect while the animation is playing. These controls aff
 | On the hour | Click the clock | Tap the clock | `T` |
 | On the half hour | Shift-click the clock | Touch and hold the clock | `Shift + T` |
 
-### Windows startup
+### Windows startup and taskbar
 
-Open the gear menu or right-click the tray icon and select **Start at sign-in** (登录后自动启动). This option is off by default.
+The v0.6.0 download is portable. Open the gear menu or right-click the tray icon and select **Start at sign-in** (登录后自动启动). This option is off by default in the portable build.
 
 - With a wallpaper applied, Veil restores the scene, camera view, brightness, and frame rate at your next sign-in.
-- After you select **Restore original desktop** (恢复原桌面), Veil opens just the gallery at sign-in.
-- Turn off **Start at sign-in** before moving or deleting the EXE. Desktop integration can vary with the version of Windows Explorer.
+- **Restore original desktop** (恢复原桌面) stops wallpaper restoration. The glass taskbar has its own switch.
+- Turn off **Start at sign-in** before moving or deleting a portable EXE. If Windows has disabled the shortcut, open **Windows startup settings** (Windows 启动应用设置) from the menu to review it.
+
+The Windows installer built from this branch installs for the current user under `%LOCALAPPDATA%\Programs\Aether Veil`. It offers startup and taskbar options during setup and adds a Start menu shortcut and an entry in **Settings → Apps → Installed apps**. The startup option migrates Veil's old portable shortcut. Exit Veil from its tray menu before upgrading or uninstalling.
+
+On Windows 11, select **Liquid glass taskbar** (液态玻璃任务栏) to frame native controls in rounded sections. Veil leaves the buttons and tray in place. Nearby groups merge on crowded displays. AetherLang field samples drive three soft waves of color inside the glass, with a stationary highlight around the rim. Veil blurs its own wallpaper pixels when a live wallpaper is active. The effect depends on the Explorer layout and system transparency settings. It pauses for auto-hide, high contrast, or an unrecognized layout. Turn it off or quit Veil to restore the standard taskbar.
 
 ### Android home and lock screens
 
@@ -87,7 +91,9 @@ windows\build.cmd
 "build\Aether Veil.exe" --self-check
 ```
 
-The self-check needs an interactive desktop session. It tests the startup option in a temporary folder and writes `veil-check.log` to the current directory.
+The self-check needs an interactive desktop session. It tests shortcut migration in a temporary folder and region clipping on an isolated window, then writes `veil-check.log` to the current directory.
+
+To build the per-user installer, put NSIS 3.13 on your `PATH` and run `windows\build.cmd --setup`. The installer and x64 application are written to `build`.
 
 ### Android
 

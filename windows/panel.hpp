@@ -43,7 +43,7 @@ static void contour(GraphicsPath &p,Box b,float r){
     p.CloseFigure();
 }
 enum Command { CNone,Files,Hide,Dim,More,Fold,Tab3,Tab2,Reset,Motion,Focus,Prev,Next,Wallpaper,Above,Below,
-               Restore,Quit,About,Replay,Chime,AutoStart,Rate=40,Pick=100 };
+               Restore,Quit,About,Replay,Chime,AutoStart,StartupSettings,GlassBar,Rate=40,Pick=100 };
 struct Hot {int id;Box bounds;};
 static constexpr int rates[]={15,24,30,60};
 struct Lens {float yaw=0,pitch=0,zoom=1;};

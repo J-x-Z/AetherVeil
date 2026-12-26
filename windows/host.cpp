@@ -5,6 +5,7 @@
 // Win32 shell. The default launch only opens the gallery and its preview.
 #include "opening.hpp"
 #include "login.hpp"
+#include "taskbar.hpp"
 static constexpr wchar_t studioClass[]=L"AetherVeil.Studio.050";
 static constexpr UINT traySignal=WM_APP+11,repair=WM_APP+12;
 static const UINT taskbarReady=RegisterWindowMessageW(L"TaskbarCreated");
@@ -20,7 +21,16 @@ struct Studio {
     Overlay wallpaper;
     Opening opening;
     LoginLink login;
+    veilbar::GlassTaskbar glass;
     int loginTries=0;
+    void glassPace(){
+        if(testing||!wnd)return;
+        KillTimer(wnd,5);
+        if(!glass.enabled||locked){glass.stop();return;}
+        if(!glass.start()||!SetTimer(wnd,5,model.frozen?600:std::max(50,1000/model.fps),nullptr)){
+            glass.stop();glass.enabled=false;
+        }
+    }
     void remember(){
         if(!testing&&model.applied)SetTimer(wnd,4,300,nullptr);
     }
@@ -29,7 +39,7 @@ struct Studio {
         if(!loginTries)return;
         --loginTries;
         if(!inTray)tray(true);
-        if(inTray&&FindWindowW(L"Progman",nullptr)){
+        if(FindWindowW(L"Progman",nullptr)&&GetShellWindow()){
             attach(true);
             if(model.applied){cancelLogin();return;}
         }
@@ -50,6 +60,8 @@ struct Studio {
         icon.hIcon=LoadIconW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(1));
         icon.uCallbackMessage=traySignal;wcscpy_s(icon.szTip,L"Aether Veil");
         inTray=!!Shell_NotifyIconW(NIM_ADD,&icon);
+        if(!inTray&&!testing)SetTimer(wnd,6,2000,nullptr);
+        else KillTimer(wnd,6);
     }
     void resize(){
         if(!wnd||!stage||IsIconic(wnd))return;
@@ -82,7 +94,7 @@ struct Studio {
     }
     void refresh(){dirty=true;InvalidateRect(wnd,nullptr,FALSE);}
     void restore(){
-        cancelLogin();ShowWindow(wnd,IsIconic(wnd)?SW_RESTORE:SW_SHOW);
+        ShowWindow(wnd,IsIconic(wnd)?SW_RESTORE:SW_SHOW);
         SetForegroundWindow(wnd);setPace();resize();refresh();
     }
     void drop(){wallpaper.stop();model.applied=false;setPace();refresh();}
@@ -109,10 +121,7 @@ struct Studio {
         if(!visible&&!model.applied)return;
         if(!dirty&&(model.frozen||now-last<.95/model.fps))return;
         double t=model.phase();bool immediate=dirty;dirty=false;last=now;
-        if(model.applied&&!wallpaper.draw(model,t)){
-            drop();if(!visible)restore();
-            describe(wnd,L"桌面图层已断开，已恢复原桌面。");return;
-        }
+        if(model.applied&&!wallpaper.draw(model,t)){PostMessageW(wnd,repair,0,0);return;}
         if(visible){
             if(!drawScene(t,true)){KillTimer(wnd,1);drop();describe(wnd,L"绘制中断，请重新打开 Aether Veil。");return;}
             if(!model.focus&&(immediate||now-painted>=.14)){InvalidateRect(wnd,nullptr,FALSE);painted=now;}
@@ -126,8 +135,17 @@ struct Studio {
         if(model.style<AVSpatialCount&&!model.frozen)AppendMenuW(pop,MF_STRING,Chime,L"预演整点特效    T");
         AppendMenuW(pop,MF_STRING,Dim,model.dim?L"恢复亮度":L"低亮度");
         AppendMenuW(pop,MF_SEPARATOR,0,nullptr);
-        bool enabled=login.status()==LoginLink::Status::enabled;
-        AppendMenuW(pop,MF_STRING|(enabled?MF_CHECKED:MF_UNCHECKED),AutoStart,L"登录后自动启动");
+        bool supported=veilbar::windows11();
+        AppendMenuW(pop,MF_STRING|(glass.enabled?MF_CHECKED:MF_UNCHECKED)|(supported?0:MF_GRAYED),GlassBar,
+            !supported?L"液态玻璃任务栏（需要 Windows 11）":
+            (glass.enabled&&glass.rims.empty()?L"液态玻璃任务栏（等待兼容布局）":L"液态玻璃任务栏"));
+        auto state=login.status();
+        bool enabled=state==LoginLink::Status::enabled;
+        bool disabled=enabled&&LoginLink::disabledByWindows();
+        AppendMenuW(pop,MF_STRING|(enabled&&!disabled?MF_CHECKED:MF_UNCHECKED),AutoStart,
+            disabled?L"登录后自动启动（系统已禁用）":state==LoginLink::Status::previous?
+            L"登录后自动启动（迁移旧快捷方式）":L"登录后自动启动");
+        AppendMenuW(pop,MF_STRING,StartupSettings,L"Windows 启动应用设置…");
         AppendMenuW(pop,MF_STRING,About,L"关于 Aether Veil");
         AppendMenuW(pop,MF_STRING,Quit,L"退出并恢复桌面");
         SetForegroundWindow(wnd);
@@ -136,7 +154,7 @@ struct Studio {
     }
     void act(int id){
         if(id>=Pick&&id<Pick+AVCount)model.select(id-Pick);
-        else if(id>=Rate&&id<Rate+4){model.fps=rates[id-Rate];setPace();}
+        else if(id>=Rate&&id<Rate+4){model.fps=rates[id-Rate];setPace();glassPace();}
         else switch(id){
             case Replay:playIntro(true);break;
             case Files:case Fold:model.compact=!model.compact;resize();break;
@@ -145,17 +163,33 @@ struct Studio {
                 if(model.applied){drop();if(!testing)login.save(model);}
                 else{attach();if(model.applied&&!testing)login.save(model);}
                 break;
+            case GlassBar:{
+                if(testing||!veilbar::windows11())return;
+                bool previous=glass.enabled;
+                glass.enabled=!previous;glassPace();
+                if(glass.enabled==previous||!LoginLink::glassEnabled(glass.enabled)){
+                    glass.enabled=previous;glassPace();
+                    describe(wnd,L"无法更改任务栏主题，已保留原有设置。");
+                }
+                return;
+            }
+            case StartupSettings:
+                if(!testing&&(INT_PTR)ShellExecuteW(wnd,L"open",L"ms-settings:startupapps",nullptr,nullptr,SW_SHOWNORMAL)<=32)
+                    describe(wnd,L"请从 Windows 设置 → 应用 → 启动，检查 Aether Veil。");
+                return;
             case AutoStart:{
                 if(testing)return;
                 const auto old=login.status();
                 if(old==LoginLink::Status::other){
                     describe(wnd,L"启动文件夹中已有同名快捷方式，已保留原文件。");return;
                 }
+                if(old==LoginLink::Status::enabled&&LoginLink::disabledByWindows()){act(StartupSettings);return;}
                 const bool enable=old!=LoginLink::Status::enabled;
-                if(enable&&!login.save(model)){
+                if(enable&&model.applied&&!login.save(model)){
                     describe(wnd,L"无法保存当前壁纸设置，未更改启动项。");return;
                 }
-                if(!login.set(enable))describe(wnd,L"无法更改启动项，请检查当前用户的启动文件夹。");
+                if(!login.set(enable,true))describe(wnd,L"无法更改启动项，请检查当前用户的启动文件夹。");
+                else if(enable&&LoginLink::disabledByWindows())act(StartupSettings);
                 else if(enable&&!model.applied)
                     describe(wnd,L"已启用登录后自动启动。应用壁纸后，下次登录将直接恢复它。");
                 return;
@@ -169,12 +203,12 @@ struct Studio {
                 }
                 break;
             case Reset:if(model.style<AVSpatialCount)model.lens[model.style]=Lens();break;
-            case Motion:model.toggle();setPace();break;
+            case Motion:model.toggle();setPace();glassPace();break;
             case Focus:model.focus=!model.focus;resize();break;
             case Prev:case Next:model.select(ag_step(model.style,id==Prev?-1:1));break;
             case Above:case Below:model.scroll(id==Above?-1:1);break;
             case Restore:restore();break;
-            case About:describe(wnd,L"Aether Veil   0.6.0\n\n13 款 3D   ·   9 款 2D\nAetherGlass   ·   AetherLang   ·   OpenGL\n\nT 预演整点，Shift + T 预演半点。\n按 F 切换专注预览，Esc 返回。左右键换图，空格暂停。\n启用壁纸后关闭画廊会保留托盘图标。右键托盘图标可退出并恢复桌面。\n\nAether Veil   MIT\nAetherGlass / AetherLang   Apache-2.0");return;
+            case About:describe(wnd,L"Aether Veil   0.7.0\n\n13 款 3D   ·   9 款 2D\nAetherGlass   ·   AetherLang   ·   OpenGL\n\nT 预演整点，Shift + T 预演半点。\n按 F 切换专注预览，Esc 返回。左右键换图，空格暂停。\n启用壁纸或玻璃任务栏后，关闭画廊会保留托盘图标。右键图标可退出并还原。\n\nAether Veil   MIT\nAetherGlass / AetherLang   Apache-2.0");return;
             case Quit:DestroyWindow(wnd);return;
             default:return;
         }
@@ -231,7 +265,10 @@ struct Studio {
         return DefWindowProcW(me,msg,w,l);
     }
     LRESULT onHost(HWND me,UINT msg,WPARAM w,LPARAM l){
-        if(msg==taskbarReady){inTray=false;tray(true);if(model.applied)PostMessageW(wnd,repair,0,0);return 0;}
+        if(msg==taskbarReady&&!testing&&wnd){
+            inTray=false;tray(true);glass.stop();glassPace();
+            if(model.applied)PostMessageW(wnd,repair,0,0);return 0;
+        }
         switch(msg){
             case WM_ERASEBKGND:return 1;
             case WM_PAINT:{
@@ -258,11 +295,16 @@ struct Studio {
                     setPace();if(w!=SIZE_MINIMIZED){resize();if(model.frozen)timer();}
                 }
                 return 0;
-            case WM_DISPLAYCHANGE:resize();if(model.applied)PostMessageW(me,repair,0,0);return 0;
-            case repair:if(model.applied){drop();attach();}return 0;
+            case WM_DISPLAYCHANGE:glass.stop();glassPace();resize();if(model.applied)PostMessageW(me,repair,0,0);return 0;
+            case WM_SETTINGCHANGE:
+                if(wnd&&glass.enabled&&w==SPI_SETHIGHCONTRAST){glass.stop();glassPace();}
+                break;
+            case repair:if(model.applied){drop();loginTries=48;startWallpaper();}return 0;
             case WM_TIMER:
                 if(w==3){KillTimer(wnd,3);startWallpaper();return 0;}
                 if(w==4){KillTimer(wnd,4);if(model.applied&&!testing)login.save(model);return 0;}
+                if(w==5){glass.tick(model,wallpaper);return 0;}
+                if(w==6){KillTimer(wnd,6);tray(true);return 0;}
                 if(w==1)timer();
                 if(w==2&&!opening.tick()){
                     bool replay=opening.replay;KillTimer(wnd,2);opening.end();if(!replay)showStudio();
@@ -294,20 +336,21 @@ struct Studio {
                     auto *st=(POWERBROADCAST_SETTING*)l;
                     if(st->DataLength==sizeof(DWORD)){DWORD n=1;memcpy(&n,st->Data,sizeof(n));locked=n==0;}
                 }
-                setPace();refresh();return TRUE;
+                setPace();glassPace();refresh();return TRUE;
             case traySignal:{
                 if(l==WM_LBUTTONUP)restore();
                 if(l==WM_RBUTTONUP){POINT p;GetCursorPos(&p);menu(p);}return 0;
             }
             case WM_CLOSE:
-                if(model.applied&&inTray){ShowWindow(me,SW_HIDE);return 0;}
+                if((model.applied||glass.enabled||loginTries)&&inTray){ShowWindow(me,SW_HIDE);setPace();return 0;}
                 DestroyWindow(me);return 0;
             case WM_ENDSESSION:
-                if(w&&model.applied&&!testing)login.save(model);
+                if(w){glass.stop();if(model.applied&&!testing)login.save(model);}
                 return 0;
             case WM_DESTROY:
                 if(model.applied&&!testing)login.save(model);
-                KillTimer(me,3);KillTimer(me,4);KillTimer(me,1);KillTimer(me,2);opening.end();if(energy)UnregisterPowerSettingNotification(energy);
+                for(UINT_PTR id=1;id<=6;id++)KillTimer(me,id);
+                glass.stop();opening.end();if(energy)UnregisterPowerSettingNotification(energy);
                 tray(false);wallpaper.stop();preview.clear();stage=nullptr;PostQuitMessage(0);return 0;
         }
         return DefWindowProcW(me,msg,w,l);
@@ -318,7 +361,7 @@ struct Studio {
         if(!s)return DefWindowProcW(w,msg,a,l);
         return primary?s->onHost(w,msg,a,l):s->onView(w,msg,a,l);
     }
-    bool make(bool test,bool startup=false){
+    bool make(bool test,bool startup=false,bool installed=false){
         testing=test;
         bool lastActive=false;
         if(!test&&login.setup())login.load(model,lastActive);
@@ -348,12 +391,15 @@ struct Studio {
         resize();
         if(!test){
             tray(true);
+            glass.enabled=LoginLink::glassEnabled()&&veilbar::windows11();
+            glassPace();
             static const GUID display={0x6fe69556,0x704a,0x47a0,{0x8f,0x24,0xc2,0x8d,0x93,0x6f,0xda,0x47}};
             energy=RegisterPowerSettingNotification(wnd,&display,DEVICE_NOTIFY_WINDOW_HANDLE);
-            if(startup&&lastActive&&login.status()==LoginLink::Status::enabled){
-                loginTries=18;
+            if((startup||installed)&&lastActive){
+                loginTries=48;
                 startWallpaper();
-            }else playIntro(false);
+            }
+            if(!startup||(!lastActive&&!glass.enabled))playIntro(false);
         }
         return true;
     }
@@ -377,9 +423,46 @@ struct Studio {
         options.Parameter[0].NumberOfValues=1;options.Parameter[0].Value=&quality;
         return bitmap.Save(path,&jpeg,&options)==Ok;
     }
+    bool testTaskbar(){
+        // An offscreen window owned by this process, never the real shell.
+        int x=GetSystemMetrics(SM_XVIRTUALSCREEN)-1600;
+        HWND fake=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,L"STATIC",L"Veil geometry test",
+            WS_VISIBLE|WS_POPUP,x,0,1280,48,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+        if(!fake)return false;
+        veilbar::Layout m;
+        m.bar=fake;m.pid=GetCurrentProcessId();GetWindowRect(fake,&m.rect);
+        m.shape=veilbar::arrange(1280,48,{{388,435},{435,711}},975,true);
+        bool ok=false;
+        {
+            veilbar::Rim rim;
+            float q[80]={};
+            if(m.shape.parts.size()==2&&rim.open(m)&&rim.matches()&&
+               loom_field(3.4,q)==0&&rim.draw(q,wallpaper,false,false,true)){
+                constexpr LONG_PTR mask=WS_EX_LAYERED|WS_EX_TRANSPARENT|WS_EX_NOACTIVATE;
+                ok=PtInRegion(rim.applied,420,24)&&!PtInRegion(rim.applied,830,24)&&
+                   PtInRegion(rim.applied,1170,24)&&!PtInRegion(rim.applied,600,0)&&
+                   (GetWindowLongPtrW(rim.layer,GWL_EXSTYLE)&mask)==mask&&
+                   SendMessageW(rim.layer,WM_NCHITTEST,0,0)==HTTRANSPARENT&&
+                   SendMessageW(rim.layer,WM_MOUSEACTIVATE,0,0)==MA_NOACTIVATE;
+            }
+        }
+        HRGN saved=CreateRectRgn(0,0,0,0);
+        ok=ok&&saved&&!GetPropW(fake,veilbar::Rim::marker)&&
+           (GetWindowRgn(fake,saved)==ERROR||PtInRegion(saved,830,24));
+        HRGN foreign=CreateRectRgn(10,0,1240,48);
+        if(foreign&&SetWindowRgn(fake,foreign,FALSE)){
+            veilbar::Rim check;check.layout=m;
+            ok=ok&&!check.clip()&&GetWindowRgn(fake,saved)==SIMPLEREGION&&
+               !PtInRegion(saved,5,16)&&PtInRegion(saved,830,24);
+        }else{if(foreign)DeleteObject(foreign);ok=false;}
+        if(saved)DeleteObject(saved);
+        DestroyWindow(fake);return ok;
+    }
     int testUI(FILE *log){
         if(!LoginLink::check()){fprintf(log,"FAIL startup link or profile\n");return 45;}
-        fprintf(log,"PASS startup shortcut on/off, ownership, wallpaper restore and opt out (private directory)\n");
+        fprintf(log,"PASS startup shortcut on/off, migration, ownership and wallpaper restore (private directory)\n");
+        if(!testTaskbar()){fprintf(log,"FAIL glass taskbar geometry, presentation or teardown\n");return 46;}
+        fprintf(log,"PASS glass taskbar shapes, hit test, restore and foreign region protection (isolated window)\n");
         void *launch=ag_open(nullptr,0.0);
         std::vector<uint32_t> rgba(384*384);
         if(!launch||!ag_notice(launch,"AG1:216:1",0.0))return 34;
@@ -422,7 +505,7 @@ struct Studio {
         return 0;
     }
 };
-static int run(bool diagnostic,bool startup){
+static int run(bool diagnostic,bool startup,bool installed){
     if(diagnostic){
         FILE *f=nullptr;if(_wfopen_s(&f,L"veil-check.log",L"wb")||!f)return 1;
         int rc=verifyGL(f);
@@ -438,8 +521,15 @@ static int run(bool diagnostic,bool startup){
         if(!startup){ShowWindow(existing,SW_RESTORE);SetForegroundWindow(existing);}
         return 0;
     }
+    if(startup){
+        // At sign-in the GPU and Explorer can be initializing concurrently.
+        // A late taskbar should neither lose the wallpaper nor create two UIs.
+        for(int i=0;i<60&&(!GetShellWindow()||!FindWindowW(L"Shell_TrayWnd",nullptr));i++)Sleep(250);
+        if(FindWindowW(studioClass,nullptr))return 0;
+    }
+    veilbar::Rim::recover();
     Studio studio;
-    if(!studio.make(false,startup)){
+    if(!studio.make(false,startup,installed)){
         describe(nullptr,L"无法启动原生预览。请检查显卡是否支持 OpenGL 3.3。\n"+wide(studio.preview.problem.c_str()));return 2;
     }
     MSG msg;
@@ -448,13 +538,29 @@ static int run(bool diagnostic,bool startup){
 }
 int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR args,int){
     HRESULT init=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
-    GdiplusStartupInput input;ULONG_PTR token=0;
-    if(GdiplusStartup(&token,&input,nullptr)!=Ok)return 1;
     (void)args;int count=0;LPWSTR *argv=CommandLineToArgvW(GetCommandLineW(),&count);
-    bool test=argv&&count==2&&wcscmp(argv[1],L"--self-check")==0;
-    bool startup=argv&&count==2&&wcscmp(argv[1],L"--startup")==0;
+    auto requested=[&](const wchar_t *name){return argv&&count==2&&wcscmp(argv[1],name)==0;};
+    bool enable=requested(L"--setup-startup"),disable=requested(L"--setup-no-startup");
+    bool remove=requested(L"--remove-startup"),diagnostic=requested(L"--self-check");
+    bool startup=requested(L"--startup"),installed=requested(L"--installed");
     if(argv)LocalFree(argv);
-    int result=run(test,startup);
-    GdiplusShutdown(token);
+    int result=1;
+    if(enable||disable||remove){
+        // Called by the per-user installer. No window, GPU or interactive
+        // session is required to manage a shortcut owned by this account.
+        LoginLink login;
+        if(remove&&!FindWindowW(studioClass,nullptr))veilbar::Rim::recover();
+        if(login.setup()){
+            auto state=login.status();
+            if(!enable&&(state==LoginLink::Status::other||(remove&&state==LoginLink::Status::previous)))result=0;
+            else if(login.set(enable,!remove))result=enable&&LoginLink::disabledByWindows()?3:0;
+        }
+    }else{
+        GdiplusStartupInput input;ULONG_PTR token=0;
+        if(GdiplusStartup(&token,&input,nullptr)==Ok){
+            result=run(diagnostic,startup,installed);
+            GdiplusShutdown(token);
+        }
+    }
     if(SUCCEEDED(init))CoUninitialize();return result;
 }
